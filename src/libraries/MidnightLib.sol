@@ -140,7 +140,7 @@ library MidnightLib {
 
         _validateMarketConfig(config, maxMakeOfferSize);
 
-        _requireMarketId(_getMarket(midnight, marketId), marketId);
+        _requireMarketId(IMidnight(midnight).toMarket(marketId), marketId);
 
         config.maxMakeOfferSize = uint128(maxMakeOfferSize);
         config.maturity         = uint64(market.maturity);
@@ -307,7 +307,7 @@ library MidnightLib {
         require(params.minAssetsOut != 0,       "MidnightLib/min-assets-out-not-set");
 
         bytes32       marketId = params.marketId;
-        Market memory market   = _getMarket(params.midnight, marketId);
+        Market memory market   = IMidnight(params.midnight).toMarket(marketId);
 
         require(market.midnight == params.midnight, "MidnightLib/invalid-midnight");
 
@@ -413,7 +413,7 @@ library MidnightLib {
         require(measured >= params.assets, "MidnightLib/proceeds-below-reported");
 
         ( uint256 creditPost, uint256 carriedFee ) = _position(
-            _getMarket(params.midnight, marketId), marketId, address(params.proxy)
+            IMidnight(params.midnight).toMarket(marketId), marketId, address(params.proxy)
         );
 
         uint256 feePerUnit =
@@ -595,10 +595,6 @@ library MidnightLib {
 
     function _requireMarketId(Market memory market, bytes32 marketId) internal pure {
         require(MidnightIdLib.toId(market) == marketId, "MidnightLib/market-mismatch");
-    }
-
-    function _getMarket(address midnight, bytes32 marketId) internal view returns (Market memory) {
-        return IMidnight(midnight).toMarket(marketId);
     }
 
     function _timeToMaturity(uint256 maturity) internal view returns (uint256) {
