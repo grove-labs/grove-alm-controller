@@ -11,6 +11,8 @@ import { MockDaiUsds } from "../mocks/MockDaiUsds.sol";
 import { MockPSM }     from "../mocks/MockPSM.sol";
 import { MockVault }   from "../mocks/MockVault.sol";
 
+import { MidnightTakeBuffer } from "../../mocks/MidnightTakeBuffer.sol";
+
 import "../UnitTestBase.t.sol";
 
 contract MainnetControllerAdminTestBase is UnitTestBase {
@@ -1119,6 +1121,80 @@ contract ForeignControllerSetUniswapV3TwapSecondsAgoTests is ForeignControllerAd
 
         (,, twapSecondsAgo ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(twapSecondsAgo, 1800);
+    }
+
+}
+
+contract ForeignControllerSetMidnightTakeBufferTests is ForeignControllerAdminTestBase {
+
+    event MidnightTakeBufferSet(address indexed buffer);
+
+    function test_setMidnightTakeBuffer_unauthorized() public {
+        vm.expectRevert(abi.encodeWithSignature(
+            "AccessControlUnauthorizedAccount(address,bytes32)",
+            address(this),
+            DEFAULT_ADMIN_ROLE
+        ));
+        foreignController.setMidnightTakeBuffer(makeAddr("buffer"));
+
+        vm.prank(freezer);
+        vm.expectRevert(abi.encodeWithSignature(
+            "AccessControlUnauthorizedAccount(address,bytes32)",
+            freezer,
+            DEFAULT_ADMIN_ROLE
+        ));
+        foreignController.setMidnightTakeBuffer(makeAddr("buffer"));
+    }
+
+    function test_setMidnightTakeBuffer_zeroAddress() public {
+        vm.prank(admin);
+        vm.expectRevert("FC/midnight-take-buffer-zero-address");
+        foreignController.setMidnightTakeBuffer(address(0));
+    }
+
+    function test_setMidnightTakeBuffer_invalidProxy() public {
+        address buffer = address(new MidnightTakeBuffer(makeAddr("midnight"), makeAddr("otherProxy")));
+
+        vm.prank(admin);
+        vm.expectRevert("FC/midnight-take-buffer-invalid-proxy");
+        foreignController.setMidnightTakeBuffer(buffer);
+    }
+
+    function test_setMidnightTakeBuffer_swappedArguments() public {
+        address buffer = address(new MidnightTakeBuffer(makeAddr("almProxy"), makeAddr("midnight")));
+
+        vm.prank(admin);
+        vm.expectRevert("FC/midnight-take-buffer-invalid-proxy");
+        foreignController.setMidnightTakeBuffer(buffer);
+    }
+
+    function test_setMidnightTakeBuffer_invalidMidnight() public {
+        address buffer = address(new MidnightTakeBuffer(makeAddr("otherMidnight"), makeAddr("almProxy")));
+
+        vm.prank(admin);
+        vm.expectRevert("FC/midnight-take-buffer-invalid-midnight");
+        foreignController.setMidnightTakeBuffer(buffer);
+    }
+
+    function test_setMidnightTakeBuffer() public {
+        address buffer1 = address(new MidnightTakeBuffer(makeAddr("midnight"), makeAddr("almProxy")));
+        address buffer2 = address(new MidnightTakeBuffer(makeAddr("midnight"), makeAddr("almProxy")));
+
+        assertEq(foreignController.midnightTakeBuffer(), address(0));
+
+        vm.prank(admin);
+        vm.expectEmit(address(foreignController));
+        emit MidnightTakeBufferSet(buffer1);
+        foreignController.setMidnightTakeBuffer(buffer1);
+
+        assertEq(foreignController.midnightTakeBuffer(), buffer1);
+
+        vm.prank(admin);
+        vm.expectEmit(address(foreignController));
+        emit MidnightTakeBufferSet(buffer2);
+        foreignController.setMidnightTakeBuffer(buffer2);
+
+        assertEq(foreignController.midnightTakeBuffer(), buffer2);
     }
 
 }

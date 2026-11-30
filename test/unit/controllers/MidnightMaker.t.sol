@@ -17,6 +17,8 @@ import { MidnightIdLib } from "../../../src/libraries/midnight/MidnightIdLib.sol
 
 import { MidnightTickLib, MAX_TICK as MIDNIGHT_MAX_TICK } from "../../../src/libraries/midnight/MidnightTickLib.sol";
 
+import { MidnightTakeBuffer } from "../../mocks/MidnightTakeBuffer.sol";
+
 import { UnitTestBase } from "../UnitTestBase.t.sol";
 
 contract MockMidnightVenue {
@@ -165,6 +167,7 @@ contract MidnightMakerTestBase is UnitTestBase {
         controller.grantRole(RELAYER, relayer);
         controller.grantRole(FREEZER, freezer);
         controller.setMidnightStrategy(strategy, true);
+        controller.setMidnightTakeBuffer(address(new MidnightTakeBuffer(address(venue), address(proxy))));
         vm.stopPrank();
     }
 
@@ -671,9 +674,19 @@ contract ForeignControllerSetMidnightMarketConfigTests is MidnightMakerTestBase 
 
         Vm.Log[] memory logs = vm.getRecordedLogs();
 
-        assertEq(logs.length,     1);
-        assertEq(logs[0].emitter, address(controller));
-        assertEq(logs[0].topics[0], MidnightLib.MidnightMarketConfigSet.selector);
+        uint256 controllerLogs;
+
+        for (uint256 i; i < logs.length; ++i) {
+            if (logs[i].emitter != address(controller)) {
+                assertEq(logs[i].emitter, address(loanToken));
+                continue;
+            }
+
+            assertEq(logs[i].topics[0], MidnightLib.MidnightMarketConfigSet.selector);
+            ++controllerLogs;
+        }
+
+        assertEq(controllerLogs, 1);
 
         assertEq(controller.midnightMarketConfigs(marketId).maxMakeOfferSize, 0);
     }

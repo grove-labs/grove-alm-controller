@@ -1222,7 +1222,7 @@ contract ForeignControllerMidnightMakerReentrancyTests is MidnightMakerTestBase 
 
         uint256 balanceBefore = loanToken.balanceOf(address(almProxy));
 
-        assertEq(_buy(offer, units, type(uint256).max), expected);
+        assertEq(_buy(offer, units, _proxyBalance()), expected);
 
         _assertGuardBlockedTheFill();
 
@@ -1719,6 +1719,54 @@ contract ForeignControllerMidnightMakerRateLimitKeyTests is MidnightMakerTestBas
         _assertLimits(_limits(address(strategy)), expected);
     }
 
+    function test_keys_takesRedeemsAndMakerFillsSettleTogether() public {
+        Limits memory expected = _limits(address(strategy));
+
+        uint256 proxyBalance = _proxyBalance();
+
+        uint256 takeBuySpend = _seedCredit(SEEDED_UNITS);
+        _assertSettled();
+
+        _repay(UNITS);
+
+        ( uint256 makerBuyAssets, ) = _take(_bid(UNITS), UNITS);
+        _assertSettled();
+
+        ( , uint256 makerSellAssets ) = _take(_ask(UNITS), UNITS);
+        _assertSettled();
+
+        uint256 takeSellProceeds = _sell(_offer(true, TICK_99, uint128(UNITS)), UNITS, 1);
+        _assertSettled();
+
+        uint256 redeemed = _redeem(UNITS, 1);
+        _assertSettled();
+
+        assertEq(
+            _proxyBalance(),
+            proxyBalance - takeBuySpend - makerBuyAssets + makerSellAssets + takeSellProceeds + redeemed
+        );
+
+        assertEq(_credit(),                                  SEEDED_UNITS - 2 * UNITS);
+        assertEq(midnight.debt(marketId, address(almProxy)), 0);
+
+        expected.buy          -= takeBuySpend + makerBuyAssets;
+        expected.sell         -= makerSellAssets + takeSellProceeds;
+        expected.redeem       -= redeemed;
+        expected.strategyBuy  -= makerBuyAssets;
+        expected.strategySell -= makerSellAssets;
+
+        _assertLimits(_limits(address(strategy)), expected);
+    }
+
+    function _assertSettled() internal view {
+        assertEq(loanToken.balanceOf(address(takeBuffer)), 0);
+        assertEq(loanToken.balanceOf(address(strategy)),   0);
+
+        assertEq(loanToken.allowance(address(takeBuffer), address(almProxy)), type(uint256).max);
+        assertEq(loanToken.allowance(address(takeBuffer), MIDNIGHT),          type(uint256).max);
+        assertEq(loanToken.allowance(address(almProxy),   MIDNIGHT),          0);
+    }
+
     function test_keys_makerBuysAndTakeBuysShareTheBuyKey() public {
         uint256 headroom = 1_000e18;
 
@@ -1729,10 +1777,12 @@ contract ForeignControllerMidnightMakerRateLimitKeyTests is MidnightMakerTestBas
 
         assertEq(rateLimits.getCurrentRateLimit(buyKey), headroom);
 
-        vm.expectRevert("RateLimits/rate-limit-exceeded");
-        _buy(_offer(false, TICK_98, uint128(2 * headroom)), 2 * headroom, type(uint256).max);
+        uint256 maxAssetsIn = _proxyBalance();
 
-        _buy(_offer(false, TICK_98, uint128(headroom)), headroom, type(uint256).max);
+        vm.expectRevert("RateLimits/rate-limit-exceeded");
+        _buy(_offer(false, TICK_98, uint128(2 * headroom)), 2 * headroom, maxAssetsIn);
+
+        _buy(_offer(false, TICK_98, uint128(headroom)), headroom, maxAssetsIn);
     }
 
     function test_keys_makerSellsAndTakeSellsShareTheSellKey() public {
