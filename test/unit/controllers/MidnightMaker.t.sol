@@ -426,6 +426,22 @@ contract ForeignControllerSetMidnightMarketConfigTests is MidnightMakerTestBase 
         vm.stopPrank();
     }
 
+    function test_setMidnightMarketConfig_minSellTickZeroPriceBoundary() public {
+        assertEq(MidnightTickLib.tickToPrice(1), 0);
+        assertGt(MidnightTickLib.tickToPrice(2), 0);
+
+        vm.startPrank(admin);
+
+        vm.expectRevert("MidnightLib/min-sell-tick-oob");
+        _setBounds(MAX_BUY_TICK, 1, MAX_SELL_YIELD, 0);
+
+        _setBounds(MAX_BUY_TICK, 2, MAX_SELL_YIELD, 0);
+
+        vm.stopPrank();
+
+        assertEq(controller.midnightMarketConfigs(MidnightIdLib.toId(_market())).minSellTick, 2);
+    }
+
     function test_setMidnightMarketConfig_maxContinuousFeeOutOfBounds() public {
         vm.prank(admin);
         vm.expectRevert("MidnightLib/max-continuous-fee-oob");
