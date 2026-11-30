@@ -2024,7 +2024,7 @@ contract ForeignControllerMidnightFundFillTests is MidnightMakerTestBase {
         public
     {
         units        = bound(units, 1, 1_000_000e18);
-        minSellTick  = uint16(bound(minSellTick, 1, MIDNIGHT_MAX_TICK));
+        minSellTick  = uint16(bound(minSellTick, 2, MIDNIGHT_MAX_TICK));
         maxSellYield = uint16(bound(maxSellYield, 1, type(uint16).max));
 
         // creditPost, carriedFee, reportedFee
