@@ -25,9 +25,11 @@ library MidnightLib {
     /*** Constants                                                                              ***/
     /**********************************************************************************************/
 
-    bytes32 public constant LIMIT_MIDNIGHT_BUY    = keccak256("LIMIT_MIDNIGHT_BUY");
-    bytes32 public constant LIMIT_MIDNIGHT_REDEEM = keccak256("LIMIT_MIDNIGHT_REDEEM");
-    bytes32 public constant LIMIT_MIDNIGHT_SELL   = keccak256("LIMIT_MIDNIGHT_SELL");
+    bytes32 public constant LIMIT_MIDNIGHT_BUY           = keccak256("LIMIT_MIDNIGHT_BUY");
+    bytes32 public constant LIMIT_MIDNIGHT_REDEEM        = keccak256("LIMIT_MIDNIGHT_REDEEM");
+    bytes32 public constant LIMIT_MIDNIGHT_SELL          = keccak256("LIMIT_MIDNIGHT_SELL");
+    bytes32 public constant LIMIT_MIDNIGHT_STRATEGY_BUY  = keccak256("LIMIT_MIDNIGHT_STRATEGY_BUY");
+    bytes32 public constant LIMIT_MIDNIGHT_STRATEGY_SELL = keccak256("LIMIT_MIDNIGHT_STRATEGY_SELL");
 
     uint32 public constant MAX_CONTINUOUS_FEE = uint32(uint256(0.01e18) / uint256(365 days));
 
@@ -35,6 +37,23 @@ library MidnightLib {
     uint256 internal constant YEAR          = 365 days;
     uint256 internal constant YIELD_BP_RATE = 1e14;  // one basis point per year, WAD
     uint256 internal constant FEE_CBP_RATE  = 1e12;  // one centi-basis point per year, WAD
+
+    /**********************************************************************************************/
+    /*** Events                                                                                 ***/
+    /**********************************************************************************************/
+
+    event MidnightMarketConfigSet(
+        bytes32 indexed marketId,
+        address loanToken,
+        uint256 maturity,
+        uint16  maxBuyTick,
+        uint16  minSellTick,
+        uint16  minBuyYield,
+        uint16  maxSellYield,
+        uint16  maxContinuousFee,
+        uint128 maxLossFactor,
+        uint256 maxMakeOfferSize
+    );
 
     /**********************************************************************************************/
     /*** Structs                                                                                ***/
@@ -47,6 +66,9 @@ library MidnightLib {
         uint16  maxSellYield;      // basis points a year
         uint16  maxContinuousFee;  // centi-basis points a year
         uint128 maxLossFactor;     // fraction of type(uint128).max
+        uint128 maxMakeOfferSize;
+        uint64  maturity;
+        address loanToken;
     }
 
     struct TakeParams {
@@ -64,9 +86,22 @@ library MidnightLib {
 
     struct TakeContext {
         bool    selling;
-        uint256 tickPriceBound;
-        uint256 yieldPriceBound;
+        uint256 tickBound;
+        uint256 yieldBound;
         uint256 settlementFee;
+    }
+
+    struct FundFillParams {
+        IALMProxy    proxy;
+        IRateLimits  rateLimits;
+        address      midnight;
+        bytes32      marketId;
+        MarketConfig config;
+        address      strategy;
+        bool         buy;
+        uint256      assets;
+        uint256      units;
+        uint256      pendingFee;
     }
 
     struct RedeemParams {
@@ -84,7 +119,52 @@ library MidnightLib {
     /*** Config functions                                                                       ***/
     /**********************************************************************************************/
 
-    function validateMarketConfig(MarketConfig memory config) external pure {
+    function setMarketConfig(
+        mapping(bytes32 => MarketConfig) storage configs,
+        address                                  midnight,
+        Market calldata                          market,
+        uint16                                   maxBuyTick,
+        uint16                                   minSellTick,
+        uint16                                   minBuyYield,
+        uint16                                   maxSellYield,
+        uint16                                   maxContinuousFee,
+        uint128                                  maxLossFactor,
+        uint256                                  maxMakeOfferSize
+    )
+        external
+    {
+        _validateMarket(market, midnight);
+
+        bytes32 marketId = MidnightIdLib.toId(market);
+
+        MarketConfig storage config = configs[marketId];
+
+        config.maxBuyTick       = maxBuyTick;
+        config.minSellTick      = minSellTick;
+        config.minBuyYield      = minBuyYield;
+        config.maxSellYield     = maxSellYield;
+        config.maxContinuousFee = maxContinuousFee;
+        config.maxLossFactor    = maxLossFactor;
+
+        _validateMarketConfig(config, maxMakeOfferSize);
+
+        _requireMarketId(IMidnight(midnight).toMarket(marketId), marketId);
+
+        config.maxMakeOfferSize = uint128(maxMakeOfferSize);
+        config.maturity         = uint64(market.maturity);
+        config.loanToken        = market.loanToken;
+
+        _emitMarketConfigSet(marketId, config);
+    }
+
+    function _validateMarket(Market calldata market, address midnight) internal pure {
+        require(market.midnight == midnight,         "MidnightLib/invalid-midnight");
+        require(market.maturity <= type(uint64).max, "MidnightLib/maturity-oob");
+    }
+
+    function _validateMarketConfig(MarketConfig memory config, uint256 maxMakeOfferSize)
+        internal pure
+    {
         require(config.maxBuyTick <= MAX_TICK, "MidnightLib/max-buy-tick-oob");
 
         require(
@@ -100,10 +180,23 @@ library MidnightLib {
         );
 
         require(config.maxSellYield != 0, "MidnightLib/max-sell-yield-not-set");
+
+        require(maxMakeOfferSize <= type(uint128).max, "MidnightLib/max-offer-size-oob");
     }
 
-    function approveTakeBuffer(address midnight, address takeBuffer, bytes32 marketId) external {
-        IMidnightTakeBufferLike(takeBuffer).approve(IMidnight(midnight).toMarket(marketId).loanToken);
+    function _emitMarketConfigSet(bytes32 marketId, MarketConfig storage config) private {
+        emit MidnightMarketConfigSet(
+            marketId,
+            config.loanToken,
+            config.maturity,
+            config.maxBuyTick,
+            config.minSellTick,
+            config.minBuyYield,
+            config.maxSellYield,
+            config.maxContinuousFee,
+            config.maxLossFactor,
+            config.maxMakeOfferSize
+        );
     }
 
     /**********************************************************************************************/
@@ -122,26 +215,25 @@ library MidnightLib {
 
         _requireMarketId(market, params.marketId);
 
-        uint256 continuousFee = IMidnight(market.midnight).continuousFee(params.marketId);
+        TakeContext memory ctx;
 
-        require(
-            continuousFee <= _continuousFeePerSecond(params.config.maxContinuousFee),
-            "MidnightLib/continuous-fee-too-high"
-        );
+        {
+            uint256 continuousFee = IMidnight(market.midnight).continuousFee(params.marketId);
 
-        require(
-            IMidnight(market.midnight).lossFactor(params.marketId) <= params.config.maxLossFactor,
-            "MidnightLib/loss-factor-too-high"
-        );
+            _validateBuyMarketState(market.midnight, params.marketId, params.config, continuousFee);
 
-        uint256 timeToMaturity = _timeToMaturity(market.maturity);
+            uint256 timeToMaturity = _timeToMaturity(params.config.maturity);
 
-        TakeContext memory ctx = TakeContext({
-            selling         : false,
-            tickPriceBound  : MidnightTickLib.tickToPrice(params.config.maxBuyTick),
-            yieldPriceBound : _maxBuyPrice(params.config.minBuyYield, timeToMaturity, continuousFee),
-            settlementFee   : _settlementFee(market.midnight, params.marketId, timeToMaturity)
-        });
+            ( uint256 tickBound, uint256 yieldBound ) =
+                _buyBounds(params.config, timeToMaturity, continuousFee);
+
+            ctx = TakeContext({
+                selling       : false,
+                tickBound     : tickBound,
+                yieldBound    : yieldBound,
+                settlementFee : _settlementFee(market.midnight, params.marketId, timeToMaturity)
+            });
+        }
 
         ( uint256 creditBefore, ) = _position(market, params.marketId, address(params.proxy));
 
@@ -182,7 +274,7 @@ library MidnightLib {
 
         _requireMarketId(market, params.marketId);
 
-        uint256 timeToMaturity = _timeToMaturity(market.maturity);
+        uint256 timeToMaturity = _timeToMaturity(params.config.maturity);
 
         ( uint256 creditBefore, uint256 pendingFee ) =
             _position(market, params.marketId, address(params.proxy));
@@ -192,14 +284,21 @@ library MidnightLib {
 
         require(params.units != 0, "MidnightLib/no-credit-to-sell");
 
-        TakeContext memory ctx = TakeContext({
-            selling         : true,
-            tickPriceBound  : MidnightTickLib.tickToPrice(params.config.minSellTick),
-            yieldPriceBound : _minSellPrice(
-                params.config.maxSellYield, timeToMaturity, creditBefore, pendingFee
-            ),
-            settlementFee   : _settlementFee(market.midnight, params.marketId, timeToMaturity)
-        });
+        TakeContext memory ctx;
+
+        {
+            uint256 feePerUnit = pendingFee * WAD / creditBefore;
+
+            ( uint256 tickBound, uint256 yieldBound ) =
+                _sellBounds(params.config, timeToMaturity, feePerUnit);
+
+            ctx = TakeContext({
+                selling       : true,
+                tickBound     : tickBound,
+                yieldBound    : yieldBound,
+                settlementFee : _settlementFee(market.midnight, params.marketId, timeToMaturity)
+            });
+        }
 
         ( uint256 bufferBefore, , uint256 sellerAssets ) = _take(params, ctx);
 
@@ -270,6 +369,104 @@ library MidnightLib {
     }
 
     /**********************************************************************************************/
+    /*** Maker functions                                                                        ***/
+    /**********************************************************************************************/
+
+    function fundFill(FundFillParams memory params) external returns (uint256 assetsFunded) {
+        MarketConfig memory config = params.config;
+
+        require(config.maxMakeOfferSize != 0, "MidnightLib/make-not-enabled");
+        require(params.assets != 0,           "MidnightLib/zero-assets");
+        require(params.units  != 0,           "MidnightLib/zero-units");
+
+        require(
+            params.assets <= config.maxMakeOfferSize,
+            "MidnightLib/offer-size-too-large"
+        );
+
+        uint256 timeToMaturity = _timeToMaturity(config.maturity);
+
+        if (params.buy) {
+            _fundFillBuy(params, timeToMaturity);
+            assetsFunded = params.assets;
+        } else {
+            assetsFunded = _fundFillSell(params, timeToMaturity);
+        }
+    }
+
+    function _fundFillBuy(FundFillParams memory params, uint256 timeToMaturity) internal {
+        MarketConfig memory config = params.config;
+
+        bytes32 marketId = params.marketId;
+
+        uint256 continuousFee = IMidnight(params.midnight).continuousFee(marketId);
+
+        _validateBuyMarketState(params.midnight, marketId, config, continuousFee);
+
+        ( uint256 tickBound, uint256 yieldBound ) =
+            _buyBounds(config, timeToMaturity, continuousFee);
+
+        require(
+            params.assets * WAD <= params.units * tickBound,
+            "MidnightLib/fill-price-too-high"
+        );
+        require(
+            params.assets * WAD <= params.units * yieldBound,
+            "MidnightLib/fill-yield-too-low"
+        );
+
+        _decreaseStrategyLimit(
+            params.rateLimits, LIMIT_MIDNIGHT_STRATEGY_BUY, params.strategy, marketId, params.assets
+        );
+
+        _decreaseLimit(params.rateLimits, LIMIT_MIDNIGHT_BUY, marketId, params.assets);
+
+        ERC20Lib.transfer(params.proxy, config.loanToken, params.strategy, params.assets);
+    }
+
+    function _fundFillSell(FundFillParams memory params, uint256 timeToMaturity)
+        internal returns (uint256 measured)
+    {
+        MarketConfig memory config = params.config;
+
+        bytes32 marketId = params.marketId;
+
+        measured = IERC20(config.loanToken).balanceOf(params.strategy);
+
+        require(measured >= params.assets, "MidnightLib/proceeds-below-reported");
+
+        ( uint256 creditPost, uint256 carriedFee ) = _position(
+            IMidnight(params.midnight).toMarket(marketId), marketId, address(params.proxy)
+        );
+
+        uint256 feePerUnit =
+            _sellFeePerUnit(creditPost, carriedFee, params.units, params.pendingFee);
+
+        ( uint256 tickBound, uint256 yieldBound ) = _sellBounds(config, timeToMaturity, feePerUnit);
+
+        require(
+            params.assets * WAD >= params.units * tickBound,
+            "MidnightLib/fill-price-too-low"
+        );
+        require(
+            params.assets * WAD >= params.units * yieldBound,
+            "MidnightLib/fill-yield-too-high"
+        );
+
+        _requireDebtFree(params.midnight, marketId, address(params.proxy));
+
+        _decreaseStrategyLimit(
+            params.rateLimits, LIMIT_MIDNIGHT_STRATEGY_SELL, params.strategy, marketId, measured
+        );
+
+        _decreaseLimit(params.rateLimits, LIMIT_MIDNIGHT_SELL, marketId, measured);
+
+        ERC20Lib.transferFrom(
+            params.proxy, config.loanToken, params.strategy, address(params.proxy), measured
+        );
+    }
+
+    /**********************************************************************************************/
     /*** Internal functions                                                                     ***/
     /**********************************************************************************************/
 
@@ -286,21 +483,21 @@ library MidnightLib {
         if (ctx.selling) {
             // The fee is taken out of the proceeds, so both floors bind on the gross price.
             require(
-                price >= ctx.tickPriceBound + ctx.settlementFee,
+                price >= ctx.tickBound + ctx.settlementFee,
                 "MidnightLib/sell-price-too-low"
             );
             require(
-                price >= ctx.yieldPriceBound + ctx.settlementFee,
+                price >= ctx.yieldBound + ctx.settlementFee,
                 "MidnightLib/sell-yield-too-high"
             );
         } else {
             // The fee is paid on top of the price, so both ceilings bind on the all-in cost.
             require(
-                price + ctx.settlementFee <= ctx.tickPriceBound,
+                price + ctx.settlementFee <= ctx.tickBound,
                 "MidnightLib/buy-price-too-high"
             );
             require(
-                price + ctx.settlementFee <= ctx.yieldPriceBound,
+                price + ctx.settlementFee <= ctx.yieldBound,
                 "MidnightLib/buy-yield-too-low"
             );
 
@@ -344,6 +541,39 @@ library MidnightLib {
         return cbpsPerYear * FEE_CBP_RATE / YEAR;
     }
 
+    function _validateBuyMarketState(
+        address             midnight,
+        bytes32             marketId,
+        MarketConfig memory config,
+        uint256             continuousFee
+    )
+        internal view
+    {
+        require(
+            continuousFee <= _continuousFeePerSecond(config.maxContinuousFee),
+            "MidnightLib/continuous-fee-too-high"
+        );
+
+        require(
+            IMidnight(midnight).lossFactor(marketId) <= config.maxLossFactor,
+            "MidnightLib/loss-factor-too-high"
+        );
+    }
+
+    function _buyBounds(MarketConfig memory config, uint256 timeToMaturity, uint256 continuousFee)
+        internal pure returns (uint256 tickBound, uint256 yieldBound)
+    {
+        tickBound  = MidnightTickLib.tickToPrice(config.maxBuyTick);
+        yieldBound = _maxBuyPrice(config.minBuyYield, timeToMaturity, continuousFee);
+    }
+
+    function _sellBounds(MarketConfig memory config, uint256 timeToMaturity, uint256 feePerUnit)
+        internal pure returns (uint256 tickBound, uint256 yieldBound)
+    {
+        tickBound  = MidnightTickLib.tickToPrice(config.minSellTick);
+        yieldBound = _minSellPrice(config.maxSellYield, timeToMaturity, WAD, feePerUnit);
+    }
+
     function _maxBuyPrice(uint256 minYield, uint256 timeToMaturity, uint256 continuousFee)
         internal pure returns (uint256)
     {
@@ -361,6 +591,23 @@ library MidnightLib {
         if (credit == 0) return WAD;
 
         return _yieldPrice(maxYield, timeToMaturity, pendingFee * WAD / credit, true);
+    }
+
+    function _sellFeePerUnit(
+        uint256 creditPost,
+        uint256 carriedFee,
+        uint256 units,
+        uint256 reportedFee
+    )
+        internal pure returns (uint256 feePerUnit)
+    {
+        if (creditPost == 0) return 0;
+
+        feePerUnit = carriedFee * WAD / creditPost;
+
+        uint256 reportedFeePerUnit = reportedFee * WAD / units;
+
+        if (reportedFeePerUnit < feePerUnit) feePerUnit = reportedFeePerUnit;
     }
 
     // Rounds against the caller: down for the buy ceiling, up for the sell floor.
@@ -402,6 +649,35 @@ library MidnightLib {
 
     function _requireDebtFree(address midnight, bytes32 marketId, address user) internal view {
         require(IMidnight(midnight).debt(marketId, user) == 0, "MidnightLib/debt-not-zero");
+    }
+
+    function _decreaseLimit(
+        IRateLimits rateLimits,
+        bytes32     rateLimitId,
+        bytes32     marketId,
+        uint256     amount
+    )
+        internal
+    {
+        rateLimits.triggerRateLimitDecrease(
+            RateLimitHelpers.makeBytes32Key(rateLimitId, marketId),
+            amount
+        );
+    }
+
+    function _decreaseStrategyLimit(
+        IRateLimits rateLimits,
+        bytes32     rateLimitId,
+        address     strategy,
+        bytes32     marketId,
+        uint256     amount
+    )
+        internal
+    {
+        rateLimits.triggerRateLimitDecrease(
+            RateLimitHelpers.makeAddressBytes32Key(rateLimitId, strategy, marketId),
+            amount
+        );
     }
 
 }

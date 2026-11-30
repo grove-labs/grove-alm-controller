@@ -222,7 +222,7 @@ contract MidnightTestBase is ForkTestBase {
         rateLimits.setRateLimitData(redeemKey, 5_000_000 * loanUnit, (1_000_000 * loanUnit) / 1 days);
 
         foreignController.setMidnightMarketConfig(
-            marketId, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0
+            market, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0, 0
         );
 
         vm.stopPrank();
@@ -336,15 +336,19 @@ contract MidnightTestBase is ForkTestBase {
     )
         internal
     {
+        // The setter writes every field, so the current maxMakeOfferSize is restated.
+        uint256 maxMakeOfferSize = foreignController.midnightMarketConfigs(marketId).maxMakeOfferSize;
+
         vm.prank(GROVE_EXECUTOR);
         foreignController.setMidnightMarketConfig(
-            marketId,
+            market,
             maxBuyTick,
             minSellTick,
             minBuyYield,
             maxSellYield,
             maxContinuousFee,
-            maxLossFactor
+            maxLossFactor,
+            maxMakeOfferSize
         );
     }
 
@@ -397,17 +401,7 @@ contract ForeignControllerMidnightOnboardingTests is MidnightTestBase {
         vm.prank(GROVE_EXECUTOR);
         vm.expectRevert();
         foreignController.setMidnightMarketConfig(
-            marketId, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0
-        );
-    }
-
-    function test_setMidnightMarketConfig_marketNotCreated() public {
-        bytes32 unknownId = keccak256("unknown");
-
-        vm.prank(GROVE_EXECUTOR);
-        vm.expectRevert(abi.encodeWithSignature("MarketNotCreated()"));
-        foreignController.setMidnightMarketConfig(
-            unknownId, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0
+            market, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0, 0
         );
     }
 
@@ -417,14 +411,14 @@ contract ForeignControllerMidnightOnboardingTests is MidnightTestBase {
         Market memory otherMarket = market;
         otherMarket.loanToken = address(otherToken);
 
-        bytes32 otherId = harness.touchMarket(otherMarket);
+        harness.touchMarket(otherMarket);
 
         assertEq(otherToken.allowance(address(takeBuffer), address(almProxy)), 0);
         assertEq(otherToken.allowance(address(takeBuffer), MIDNIGHT),          0);
 
         vm.prank(GROVE_EXECUTOR);
         foreignController.setMidnightMarketConfig(
-            otherId, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0
+            otherMarket, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0, 0
         );
 
         assertEq(otherToken.allowance(address(takeBuffer), address(almProxy)), type(uint256).max);
@@ -514,24 +508,11 @@ contract ForeignControllerMidnightBuyFailureTests is MidnightTestBase {
     }
 
     function test_buyMidnight_invalidMidnight() public {
-        Market memory otherMarket = market;
-        otherMarket.midnight = makeAddr("otherMidnight");
-
-        bytes32 otherId = MidnightIdLib.toId(otherMarket);
-
-        vm.mockCall(MIDNIGHT, abi.encodeCall(IMidnight.toMarket, (otherId)), abi.encode(otherMarket));
-
-        vm.prank(GROVE_EXECUTOR);
-        foreignController.setMidnightMarketConfig(
-            otherId, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0
-        );
-
         Offer memory offer = _offer(false, TICK_98, 1e18);
-        offer.market = otherMarket;
+        offer.market.midnight = makeAddr("otherMidnight");
 
-        vm.prank(ALM_RELAYER);
         vm.expectRevert("MidnightLib/invalid-midnight");
-        foreignController.buyMidnight(otherId, offer, new bytes(0), 1e18, 1e18);
+        _buy(offer, 1e18, 1e18);
     }
 
     function test_buyMidnight_invalidOfferDirection() public {
@@ -649,23 +630,25 @@ contract ForeignControllerMidnightBuyFailureTests is MidnightTestBase {
 
         bytes32 untouchedId = MidnightIdLib.toId(untouched);
 
-        vm.mockCall(MIDNIGHT, abi.encodeCall(IMidnight.toMarket, (untouchedId)), abi.encode(untouched));
-
         vm.prank(GROVE_EXECUTOR);
+        vm.expectRevert(abi.encodeWithSignature("MarketNotCreated()"));
         foreignController.setMidnightMarketConfig(
-            untouchedId, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0
+            untouched, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0, 0
         );
-
-        vm.clearMockedCalls();
 
         Offer memory offer = _offer(false, TICK_98, 1e18);
         offer.market = untouched;
 
         vm.prank(ALM_RELAYER);
-        vm.expectRevert(abi.encodeWithSignature("MarketNotCreated()"));
+        vm.expectRevert("MidnightLib/buy-not-enabled");
         foreignController.buyMidnight(untouchedId, offer, new bytes(0), 1e18, 1e18);
 
         assertEq(harness.touchMarket(untouched), untouchedId);
+
+        vm.prank(GROVE_EXECUTOR);
+        foreignController.setMidnightMarketConfig(
+            untouched, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0, 0
+        );
 
         vm.prank(maker);
         harness.supplyCollateral(untouched, 0, 1_000_000e18, maker);
@@ -856,24 +839,11 @@ contract ForeignControllerMidnightSellFailureTests is MidnightSellTestBase {
     }
 
     function test_sellMidnight_invalidMidnight() public {
-        Market memory otherMarket = market;
-        otherMarket.midnight = makeAddr("otherMidnight");
-
-        bytes32 otherId = MidnightIdLib.toId(otherMarket);
-
-        vm.mockCall(MIDNIGHT, abi.encodeCall(IMidnight.toMarket, (otherId)), abi.encode(otherMarket));
-
-        vm.prank(GROVE_EXECUTOR);
-        foreignController.setMidnightMarketConfig(
-            otherId, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0
-        );
-
         Offer memory offer = _offer(true, TICK_99, 1e18);
-        offer.market = otherMarket;
+        offer.market.midnight = makeAddr("otherMidnight");
 
-        vm.prank(ALM_RELAYER);
         vm.expectRevert("MidnightLib/invalid-midnight");
-        foreignController.sellMidnight(otherId, offer, new bytes(0), 1e18, 1);
+        _sell(offer, 1e18, 1);
     }
 
     function test_sellMidnight_invalidOfferDirection() public {
@@ -1300,6 +1270,33 @@ contract ForeignControllerMidnightSellFloorFeeTests is MidnightTestBase {
 
         vm.expectRevert("MidnightLib/sell-yield-too-high");
         _sell(_offer(true, TICK_99, uint128(credit)), credit, 1);
+    }
+
+}
+
+contract ForeignControllerMidnightMarketConfigTests is MidnightTestBase {
+
+    function test_setMidnightMarketConfig_marketNotCreated() public {
+        Market memory unknown = market;
+        unknown.maturity = market.maturity + 1 days;
+
+        vm.prank(GROVE_EXECUTOR);
+        vm.expectRevert(abi.encodeWithSignature("MarketNotCreated()"));
+        foreignController.setMidnightMarketConfig(
+            unknown, TICK_99, TICK_98, MIN_BUY_YIELD, MAX_SELL_YIELD, MAX_CONTINUOUS_FEE_CBP, 0, 1
+        );
+
+        assertEq(foreignController.midnightMarketConfigs(MidnightIdLib.toId(unknown)).minSellTick, 0);
+    }
+
+    function test_setMidnightMarketConfig_cachesTheVenueMarket() public view {
+        MidnightLib.MarketConfig memory config = foreignController.midnightMarketConfigs(marketId);
+
+        assertEq(config.maxBuyTick,       TICK_99);
+        assertEq(config.minSellTick,      TICK_98);
+        assertEq(config.maxMakeOfferSize, 0);
+        assertEq(config.maturity,         midnight.toMarket(marketId).maturity);
+        assertEq(config.loanToken,        midnight.toMarket(marketId).loanToken);
     }
 
 }
@@ -2468,11 +2465,11 @@ contract ForeignControllerMidnightLiveMarketTests is MidnightTestBase {
     }
 
     function test_midnightLiveMarket_configIsKeyedByProtocolId() public view {
-        ( uint16 maxBuyTick, uint16 minSellTick, , , , ) =
-            foreignController.midnightMarketConfigs(LIVE_MARKET_ID);
+        MidnightLib.MarketConfig memory config
+            = foreignController.midnightMarketConfigs(LIVE_MARKET_ID);
 
-        assertEq(maxBuyTick,  TICK_99);
-        assertEq(minSellTick, TICK_98);
+        assertEq(config.maxBuyTick,  TICK_99);
+        assertEq(config.minSellTick, TICK_98);
     }
 
     function test_midnightLiveMarket_roundTrip() public {
