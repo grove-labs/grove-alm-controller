@@ -388,6 +388,125 @@ contract ForeignControllerSwapUniswapV3FailureTests is UniswapV3TestBase {
     }
 }
 
+interface IObservationCardinalityLike {
+    function increaseObservationCardinalityNext(uint16 observationCardinalityNext) external;
+}
+
+contract ForeignControllerSwapUniswapV3MaxSlippageTests is UniswapV3TestBase {
+
+    function setUp() public override {
+        super.setUp();
+
+        IObservationCardinalityLike(_getPool()).increaseObservationCardinalityNext(10);
+
+        uint256 amount0 = 500_000 * 10 ** token0Decimals;
+        uint256 amount1 = 500_000 * 10 ** IERC20Metadata(address(token1)).decimals();
+
+        _fundProxy(amount0, amount1);
+        _addLiquidity(
+            0,
+            UniswapV3Lib.Tick({ lower: initTick - 600, upper: initTick + 600 }),
+            UniswapV3Lib.TokenAmounts({ amount0: amount0, amount1: amount1 }),
+            _minLiquidityPosition(amount0, amount1)
+        );
+
+        vm.prank(GROVE_EXECUTOR);
+        foreignController.setMaxSlippage(_getPool(), 0.999e18);
+
+        vm.warp(block.timestamp + 2 hours);
+    }
+
+    function _threshold(address tokenIn, uint256 amountSpent) internal view returns (uint256) {
+        address tokenOut = tokenIn == address(token0) ? address(token1) : address(token0);
+        return FullMath.mulDiv(
+            amountSpent * 10 ** IERC20Metadata(tokenOut).decimals(),
+            foreignController.maxSlippages(_getPool()),
+            10 ** IERC20Metadata(tokenIn).decimals() * 1e18
+        );
+    }
+
+    function _pushSpot(int24 targetTick) internal {
+        uint160 targetSqrtPriceX96 = TickMath.getSqrtRatioAtTick(targetTick);
+
+        (uint160 sqrtPriceX96,,,,,,) = IUniswapV3PoolLike(_getPool()).slot0();
+
+        IERC20  tokenIn  = targetSqrtPriceX96 < sqrtPriceX96 ? token0 : token1;
+        IERC20  tokenOut = tokenIn == token0 ? token1 : token0;
+        uint256 amountIn = 1_000_000_000 * 10 ** IERC20Metadata(address(tokenIn)).decimals();
+
+        deal(address(tokenIn), stranger, amountIn);
+
+        vm.startPrank(stranger);
+        tokenIn.approve(UNISWAP_V3_ROUTER, amountIn);
+        ISwapRouter(UNISWAP_V3_ROUTER).exactInputSingle(
+            ISwapRouter.ExactInputSingleParams({
+                tokenIn           : address(tokenIn),
+                tokenOut          : address(tokenOut),
+                fee               : poolFee,
+                recipient         : stranger,
+                amountIn          : amountIn,
+                amountOutMinimum  : 0,
+                sqrtPriceLimitX96 : targetSqrtPriceX96
+            })
+        );
+        vm.stopPrank();
+
+        (sqrtPriceX96,,,,,,) = IUniswapV3PoolLike(_getPool()).slot0();
+        assertEq(sqrtPriceX96, targetSqrtPriceX96);
+    }
+
+    function _swapAndCheck(IERC20 tokenIn, uint256 amountIn) internal {
+        IERC20 tokenOut = tokenIn == token0 ? token1 : token0;
+
+        deal(address(tokenIn), address(almProxy), amountIn);
+
+        uint256 minAmountOut = FullMath.mulDiv(
+            amountIn,
+            10 ** IERC20Metadata(address(tokenOut)).decimals(),
+            10 ** IERC20Metadata(address(tokenIn)).decimals()
+        ) * 999 / 1000;
+
+        vm.prank(ALM_RELAYER);
+        uint256 amountOut = foreignController.swapUniswapV3(_getPool(), address(tokenIn), amountIn, minAmountOut, 200);
+
+        assertGe(amountOut, _threshold(address(tokenIn), amountIn));
+    }
+
+    function test_swapUniswapV3_revertsWhenMaxSlippageNotSet() public {
+        vm.prank(GROVE_EXECUTOR);
+        foreignController.setMaxSlippage(_getPool(), 0);
+
+        deal(address(usdsBase), address(almProxy), 1_000e18);
+
+        vm.expectCall(UNISWAP_V3_ROUTER, abi.encodeWithSelector(ISwapRouter.exactInputSingle.selector), 0);
+
+        vm.prank(ALM_RELAYER);
+        vm.expectRevert("UniswapV3Lib/max-slippage-not-set");
+        foreignController.swapUniswapV3(_getPool(), address(usdsBase), 1_000e18, 999e6, 100);
+    }
+
+    function test_swapUniswapV3_passesAtLiveMaxSlippage_usdsToUsdc() public {
+        _swapAndCheck(IERC20(address(usdsBase)), 10_000e18);
+    }
+
+    function test_swapUniswapV3_passesAtLiveMaxSlippage_usdcToUsds() public {
+        _swapAndCheck(IERC20(address(usdcBase)), 10_000e6);
+    }
+
+    function test_swapUniswapV3_revertsWhenRealizedPriceBelowMaxSlippage() public {
+        IERC20 tokenIn = IERC20(address(usdsBase));
+
+        _pushSpot(tokenIn == token0 ? initTick - 150 : initTick + 150);
+
+        uint256 amountIn = 10_000e18;
+        deal(address(tokenIn), address(almProxy), amountIn);
+
+        vm.prank(ALM_RELAYER);
+        vm.expectRevert("UniswapV3Lib/min-amount-out-too-low");
+        foreignController.swapUniswapV3(_getPool(), address(tokenIn), amountIn, 1, 200);
+    }
+}
+
 contract ForeignControllerAddLiquidityFailureTests is UniswapV3TestBase {
 
     function _defaultTickRange() internal view returns (UniswapV3Lib.Tick memory) {

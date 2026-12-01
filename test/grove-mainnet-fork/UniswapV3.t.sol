@@ -683,6 +683,52 @@ contract MainnetControllerE2EUniswapV3UsdcUsdtPoolTest is MainnetControllerE2EUn
     }
 }
 
+abstract contract MainnetControllerE2EUniswapV3LiveMaxSlippageTest is MainnetControllerE2EUniswapV3Test {
+    function setUp() public virtual override {
+        super.setUp();
+
+        vm.prank(GROVE_PROXY);
+        mainnetController.setMaxSlippage(_getPool(), 0.999e18);
+    }
+}
+
+contract MainnetControllerE2EUniswapV3DaiUsdcLiveMaxSlippageTest is MainnetControllerE2EUniswapV3LiveMaxSlippageTest {
+    function _getPool() internal pure override returns (address) {
+        return UNISWAP_V3_DAI_USDC_POOL;
+    }
+
+    function test_e2e_swapUniswapV3_daiToUsdc_oneMillion() public {
+        _e2e_swapUniswapV3(1_000_000e18, dai, usdc, _getSwapKey(address(dai)));
+    }
+
+    function test_e2e_swapUniswapV3_usdcToDai_oneMillion() public {
+        _e2e_swapUniswapV3(1_000_000e6, usdc, dai, _getSwapKey(address(usdc)));
+    }
+}
+
+contract MainnetControllerE2EUniswapV3UsdcUsdtPoolLiveMaxSlippageTest is MainnetControllerE2EUniswapV3LiveMaxSlippageTest {
+    function _getPool() internal pure override returns (address) {
+        return UNISWAP_V3_USDC_USDT_POOL;
+    }
+
+    function _setSwapRateLimit(address tokenIn) internal {
+        vm.prank(GROVE_PROXY);
+        rateLimits.setRateLimitData(_getSwapKey(tokenIn), 5_000_000e6, uint256(5_000_000e6) / 1 days);
+    }
+
+    function test_e2e_swapUniswapV3_usdcToUsdt_fiveMillion() public {
+        _setSwapRateLimit(address(usdc));
+
+        _e2e_swapUniswapV3(5_000_000e6, usdc, usdt, _getSwapKey(address(usdc)));
+    }
+
+    function test_e2e_swapUniswapV3_usdtToUsdc_fiveMillion() public {
+        _setSwapRateLimit(address(usdt));
+
+        _e2e_swapUniswapV3(5_000_000e6, usdt, usdc, _getSwapKey(address(usdt)));
+    }
+}
+
 contract MainnetControllerAddLiquidityFailureTests is UniswapV3TestBase {
 
     function _defaultTickRange() internal view returns (UniswapV3Lib.Tick memory) {
