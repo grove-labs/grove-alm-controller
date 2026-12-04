@@ -89,7 +89,7 @@ The call is roleless on purpose: the caller must be an enabled strategy, and its
 
 Strategies are trusted code. The controller does not cross-check what a strategy reports on a buy, and on a sell it only checks that the strategy holds at least the reported proceeds; it bounds both with the price gates and the keys. Every strategy must:
 
-- be callable only by the Midnight singleton;
+- accept `onBuy` and `onSell` callbacks only from the Midnight singleton;
 - check that the buyer or seller it is told about is the proxy, and that a sell's receiver is the strategy itself, which sell offers name as `receiverIfMakerIsSeller`;
 - call `fundFill` with the callback's direction and exactly Midnight's `assets`, `units` and pending-fee value;
 - on a sell, approve the proxy for exactly its loan-token balance before calling `fundFill`, which pulls that whole balance into the proxy;
@@ -138,7 +138,7 @@ Setting `maxBuyTick` to zero closes entry: `midnight_isCallbackAllowed` then ret
 **Runbook.**
 
 1. Freeze the proxy's ratifier (every ratifier authorized for the proxy, if more than one is).
-2. The FC `FREEZER` calls `disableMidnightMake` on each affected market, which also halts fabricated `fundFill` calls there, then cancels the groups the quoter uses, and calls `removeRelayer` for operator-role strategies. ALM has no proxy freeze, and removing relayers does not stop maker fills, because pass-through strategies hold no role. A compromised quoter can sign offers in groups nobody has seen, so cancelling the groups the quoter uses does not retire them; the ratifier freezer calls `removeQuoter` on that key before any `unfreeze()`.
+2. The FC `FREEZER` calls `disableMidnightMake` on each affected market, which also halts fabricated `fundFill` calls there, then cancels the groups the quoter uses, and calls `removeRelayer` for operator-role strategies. ALM has no proxy freeze, and removing relayers does not stop maker fills, because pass-through strategies hold no role. A compromised quoter can sign offers in groups nobody has seen, so cancelling the groups the quoter uses does not retire them; the ratifier freezer calls `removeQuoter` on that key before any `unfreeze()`. Before any `unfreeze()`, the ratifier freezer also enumerates the `QUOTER_ROLE` holders (`getRoleMemberCount` and `getRoleMember`) and calls `removeQuoter` on every key not on the approved signer list, because `removeManager` does not revoke the quoters that manager granted.
 3. Governance zeroes the strategy keys and revokes operator roles.
 4. After an incident, check pending spells that set this market's config; if one executes, call the lever again.
 
