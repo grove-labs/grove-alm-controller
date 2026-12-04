@@ -553,7 +553,8 @@ contract MainnetController is AccessControl, ReentrancyGuard {
                 amountIn     : amountIn,
                 minAmountOut : minAmountOut,
                 tickDelta    : swapMaxTickDelta,
-                poolParams   : uniswapV3PoolParams[pool]
+                poolParams   : uniswapV3PoolParams[pool],
+                maxSlippage  : maxSlippages[pool]
             })
         );
     }
