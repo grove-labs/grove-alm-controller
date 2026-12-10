@@ -218,6 +218,7 @@ contract MainnetController is AccessControl, ReentrancyGuard {
     }
 
     function setUniswapV3SwapMaxSlippage(address pool, uint64 swapMaxSlippage) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(swapMaxSlippage <= 1e18, "MC/max-slippage-oob");
         uniswapV3PoolParams[pool].swapMaxSlippage = swapMaxSlippage;
         emit UniswapV3PoolSwapMaxSlippageSet(pool, swapMaxSlippage);
     }

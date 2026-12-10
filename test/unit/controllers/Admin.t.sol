@@ -565,6 +565,22 @@ contract MainnetControllerSetUniswapV3SwapMaxSlippageTests is MainnetControllerA
         assertEq(mainnetController.maxSlippages(pool), 0.98e18);
     }
 
+    function test_setUniswapV3SwapMaxSlippage_upperBound() public {
+        address pool = makeAddr("pool");
+
+        vm.prank(admin);
+        mainnetController.setUniswapV3SwapMaxSlippage(pool, 1e18);
+
+        (,,, uint64 swapMaxSlippage ) = mainnetController.uniswapV3PoolParams(pool);
+        assertEq(swapMaxSlippage, 1e18);
+    }
+
+    function test_setUniswapV3SwapMaxSlippage_outOfBounds() public {
+        vm.prank(admin);
+        vm.expectRevert("MC/max-slippage-oob");
+        mainnetController.setUniswapV3SwapMaxSlippage(makeAddr("pool"), 1e18 + 1);
+    }
+
 }
 
 contract ForeignControllerAdminTestBase is UnitTestBase {
@@ -1229,6 +1245,22 @@ contract ForeignControllerSetUniswapV3SwapMaxSlippageTests is ForeignControllerA
         assertEq(maxTickDelta,                 200);
         assertEq(twapSecondsAgo,               300);
         assertEq(foreignController.maxSlippages(pool), 0.98e18);
+    }
+
+    function test_setUniswapV3SwapMaxSlippage_upperBound() public {
+        address pool = makeAddr("pool");
+
+        vm.prank(admin);
+        foreignController.setUniswapV3SwapMaxSlippage(pool, 1e18);
+
+        (,,, uint64 swapMaxSlippage ) = foreignController.uniswapV3PoolParams(pool);
+        assertEq(swapMaxSlippage, 1e18);
+    }
+
+    function test_setUniswapV3SwapMaxSlippage_outOfBounds() public {
+        vm.prank(admin);
+        vm.expectRevert("FC/max-slippage-oob");
+        foreignController.setUniswapV3SwapMaxSlippage(makeAddr("pool"), 1e18 + 1);
     }
 
 }
