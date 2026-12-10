@@ -67,6 +67,7 @@ contract ForeignController is AccessControl, ReentrancyGuard {
     event UniswapV3PoolUpperTickUpdated(address indexed pool, int24 upperTick);
     event UniswapV3PoolMaxTickDeltaSet(address indexed pool, uint24 maxTickDelta);
     event UniswapV3PoolTwapSecondsAgoUpdated(address indexed pool, uint32 twapSecondsAgo);
+    event UniswapV3PoolSwapMaxSlippageSet(address indexed pool, uint64 swapMaxSlippage);
 
     /**********************************************************************************************/
     /*** State variables                                                                        ***/
@@ -234,6 +235,11 @@ contract ForeignController is AccessControl, ReentrancyGuard {
         require(twapSecondsAgo < uint32(type(int32).max), "FC/twap-seconds-ago-oob");
         params.twapSecondsAgo = twapSecondsAgo;
         emit UniswapV3PoolTwapSecondsAgoUpdated(pool, twapSecondsAgo);
+    }
+
+    function setUniswapV3SwapMaxSlippage(address pool, uint64 swapMaxSlippage) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        uniswapV3PoolParams[pool].swapMaxSlippage = swapMaxSlippage;
+        emit UniswapV3PoolSwapMaxSlippageSet(pool, swapMaxSlippage);
     }
 
     function setMidnightTakeBuffer(address buffer) external {
@@ -915,8 +921,7 @@ contract ForeignController is AccessControl, ReentrancyGuard {
                 amountIn     : amountIn,
                 minAmountOut : minAmountOut,
                 tickDelta    : swapMaxTickDelta,
-                poolParams   : uniswapV3PoolParams[pool],
-                maxSlippage  : maxSlippages[pool]
+                poolParams   : uniswapV3PoolParams[pool]
             })
         );
     }

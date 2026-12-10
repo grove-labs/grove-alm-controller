@@ -23,6 +23,7 @@ interface IUniswapV3SwapControllerLike {
     function setMaxSlippage(address pool, uint256 maxSlippage) external;
     function setUniswapV3PoolMaxTickDelta(address pool, uint24 maxTickDelta) external;
     function setUniswapV3TwapSecondsAgo(address pool, uint32 twapSecondsAgo) external;
+    function setUniswapV3SwapMaxSlippage(address pool, uint64 swapMaxSlippage) external;
     function swapUniswapV3(
         address pool,
         address tokenIn,
@@ -34,7 +35,7 @@ interface IUniswapV3SwapControllerLike {
 
 abstract contract UniswapV3SwapAnchorTestBase is UnitTestBase {
 
-    uint256 internal constant MAX_SLIPPAGE = 0.999e18;
+    uint64 internal constant SWAP_MAX_SLIPPAGE = 0.999e18;
 
     ALMProxy                     internal almProxy;
     RateLimits                   internal rateLimits;
@@ -68,7 +69,7 @@ abstract contract UniswapV3SwapAnchorTestBase is UnitTestBase {
         pool = address(new MockUniswapV3Pool(address(tokenIn), address(tokenOut)));
 
         vm.startPrank(admin);
-        controller.setMaxSlippage(pool, MAX_SLIPPAGE);
+        controller.setUniswapV3SwapMaxSlippage(pool, SWAP_MAX_SLIPPAGE);
         controller.setUniswapV3PoolMaxTickDelta(pool, 200);
         controller.setUniswapV3TwapSecondsAgo(pool, 600);
         rateLimits.setUnlimitedRateLimitData(
@@ -113,11 +114,13 @@ abstract contract UniswapV3SwapAnchorTestBase is UnitTestBase {
         controller.swapUniswapV3(pool, address(tokenIn), amountIn, 1, 200);
     }
 
-    function test_swap_revertsWhenMaxSlippageNotSet() public {
+    function test_swap_revertsWhenSwapMaxSlippageNotSet() public {
         ( address pool, MockDecimalsToken tokenIn, ) = _setUpPool(6, 6);
 
-        vm.prank(admin);
-        controller.setMaxSlippage(pool, 0);
+        vm.startPrank(admin);
+        controller.setUniswapV3SwapMaxSlippage(pool, 0);
+        controller.setMaxSlippage(pool, 0.999e18);
+        vm.stopPrank();
 
         tokenIn.mint(address(almProxy), 1_000e6);
         router.setResult(1_000e6, 1_000e6);
@@ -125,8 +128,43 @@ abstract contract UniswapV3SwapAnchorTestBase is UnitTestBase {
         vm.expectCall(address(router), abi.encodeWithSelector(ISwapRouter.exactInputSingle.selector), 0);
 
         vm.prank(relayer);
-        vm.expectRevert("UniswapV3Lib/max-slippage-not-set");
+        vm.expectRevert("UniswapV3Lib/swap-max-slippage-not-set");
         controller.swapUniswapV3(pool, address(tokenIn), 1_000e6, 999e6, 200);
+    }
+
+    function test_swap_passesWithOnlySwapMaxSlippageSet() public {
+        ( address pool, MockDecimalsToken tokenIn, ) = _setUpPool(6, 6);
+
+        uint256 amountOut = _swap(pool, tokenIn, 1_000e6, 999e6, 1_000e6, 999e6);
+
+        assertEq(amountOut, 999e6);
+    }
+
+    function test_swap_maxSlippageDoesNotMoveSwapBound() public {
+        ( address pool, MockDecimalsToken tokenIn, ) = _setUpPool(6, 6);
+
+        vm.prank(admin);
+        controller.setMaxSlippage(pool, 0.5e18);
+
+        _expectSwapRevert(pool, tokenIn, 1_000e6, 1_000e6, 999e6 - 1, "UniswapV3Lib/min-amount-out-too-low");
+
+        vm.prank(admin);
+        controller.setMaxSlippage(pool, 1e18);
+
+        assertEq(_swap(pool, tokenIn, 1_000e6, 1, 1_000e6, 999e6), 999e6);
+    }
+
+    function test_swap_swapMaxSlippageMovesSwapBound() public {
+        ( address pool, MockDecimalsToken tokenIn, ) = _setUpPool(6, 6);
+
+        _expectSwapRevert(pool, tokenIn, 1_000e6, 1_000e6, 990e6, "UniswapV3Lib/min-amount-out-too-low");
+
+        vm.prank(admin);
+        controller.setUniswapV3SwapMaxSlippage(pool, 0.99e18);
+
+        assertEq(_swap(pool, tokenIn, 1_000e6, 1, 1_000e6, 990e6), 990e6);
+
+        _expectSwapRevert(pool, tokenIn, 1_000e6, 1_000e6, 990e6 - 1, "UniswapV3Lib/min-amount-out-too-low");
     }
 
     function test_swap_passesWhenAmountOutEqualsThreshold() public {
@@ -152,7 +190,7 @@ abstract contract UniswapV3SwapAnchorTestBase is UnitTestBase {
         uint256 minAmountOut = 2_676_390_388_226;
 
         assertEq(minAmountOut, amountIn * 999 / 1000);
-        assertLt(minAmountOut * 1e18, amountIn * MAX_SLIPPAGE);
+        assertLt(minAmountOut * 1e18, amountIn * SWAP_MAX_SLIPPAGE);
 
         uint256 amountOut = _swap(pool, tokenIn, amountIn, minAmountOut, amountIn, minAmountOut);
 

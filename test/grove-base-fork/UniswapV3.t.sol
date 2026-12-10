@@ -124,6 +124,7 @@ contract UniswapV3TestBase is ForkTestBase {
         rateLimits.setRateLimitData(uniswapV3_AusdUsdsPool_RemoveLiquidityAggregateKey, 2_000_000e18, uint256(2_000_000e18) / 1 days);
 
         foreignController.setMaxSlippage(_getPool(), 0.98e18);
+        foreignController.setUniswapV3SwapMaxSlippage(_getPool(), 0.98e18);
         foreignController.setUniswapV3PoolMaxTickDelta(_getPool(), 200);
         // Pools are new so need a shorter twap for testing
         foreignController.setUniswapV3TwapSecondsAgo(_getPool(), 1 hours);
@@ -295,7 +296,7 @@ contract ForeignControllerConfigFailureTests is UniswapV3TestBase {
     }
 
     function test_setUniswapv3AddLiquidityLowerTickBound_isTooLarge() public {
-        (, UniswapV3Lib.Tick memory tickBounds,) = foreignController.uniswapV3PoolParams(_getPool());
+        (, UniswapV3Lib.Tick memory tickBounds,,) = foreignController.uniswapV3PoolParams(_getPool());
         int24 currentUpper = tickBounds.upper;
 
         vm.prank(GROVE_EXECUTOR);
@@ -411,16 +412,17 @@ contract ForeignControllerSwapUniswapV3MaxSlippageTests is UniswapV3TestBase {
         );
 
         vm.prank(GROVE_EXECUTOR);
-        foreignController.setMaxSlippage(_getPool(), 0.999e18);
+        foreignController.setUniswapV3SwapMaxSlippage(_getPool(), 0.999e18);
 
         vm.warp(block.timestamp + 2 hours);
     }
 
     function _threshold(address tokenIn, uint256 amountSpent) internal view returns (uint256) {
         address tokenOut = tokenIn == address(token0) ? address(token1) : address(token0);
+        (,,, uint64 swapMaxSlippage) = foreignController.uniswapV3PoolParams(_getPool());
         return FullMath.mulDiv(
             amountSpent * 10 ** IERC20Metadata(tokenOut).decimals(),
-            foreignController.maxSlippages(_getPool()),
+            swapMaxSlippage,
             10 ** IERC20Metadata(tokenIn).decimals() * 1e18
         );
     }
@@ -472,16 +474,18 @@ contract ForeignControllerSwapUniswapV3MaxSlippageTests is UniswapV3TestBase {
         assertGe(amountOut, _threshold(address(tokenIn), amountIn));
     }
 
-    function test_swapUniswapV3_revertsWhenMaxSlippageNotSet() public {
+    function test_swapUniswapV3_revertsWhenSwapMaxSlippageNotSet() public {
         vm.prank(GROVE_EXECUTOR);
-        foreignController.setMaxSlippage(_getPool(), 0);
+        foreignController.setUniswapV3SwapMaxSlippage(_getPool(), 0);
+
+        assertEq(foreignController.maxSlippages(_getPool()), 0.98e18);
 
         deal(address(usdsBase), address(almProxy), 1_000e18);
 
         vm.expectCall(UNISWAP_V3_ROUTER, abi.encodeWithSelector(ISwapRouter.exactInputSingle.selector), 0);
 
         vm.prank(ALM_RELAYER);
-        vm.expectRevert("UniswapV3Lib/max-slippage-not-set");
+        vm.expectRevert("UniswapV3Lib/swap-max-slippage-not-set");
         foreignController.swapUniswapV3(_getPool(), address(usdsBase), 1_000e18, 999e6, 100);
     }
 

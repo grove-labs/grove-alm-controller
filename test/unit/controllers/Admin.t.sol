@@ -24,6 +24,7 @@ contract MainnetControllerAdminTestBase is UnitTestBase {
     event UniswapV3PoolLowerTickUpdated(address indexed pool, int24 lowerTick);
     event UniswapV3PoolUpperTickUpdated(address indexed pool, int24 upperTick);
     event UniswapV3PoolTwapSecondsAgoUpdated(address indexed pool, uint32 twapSecondsAgo);
+    event UniswapV3PoolSwapMaxSlippageSet(address indexed pool, uint64 swapMaxSlippage);
 
     bytes32 layerZeroRecipient1 = bytes32(uint256(uint160(makeAddr("layerZeroRecipient1"))));
     bytes32 layerZeroRecipient2 = bytes32(uint256(uint160(makeAddr("layerZeroRecipient2"))));
@@ -290,7 +291,7 @@ contract MainnetControllerSetUniswapV3PoolMaxTickDeltaTests is MainnetController
     function test_setUniswapV3PoolMaxTickDelta() public {
         address pool = makeAddr("pool");
 
-        ( uint24 maxTickDelta,, ) = mainnetController.uniswapV3PoolParams(pool);
+        ( uint24 maxTickDelta,,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(maxTickDelta, 0);
 
         vm.prank(admin);
@@ -298,7 +299,7 @@ contract MainnetControllerSetUniswapV3PoolMaxTickDeltaTests is MainnetController
         emit UniswapV3PoolMaxTickDeltaSet(pool, 1000);
         mainnetController.setUniswapV3PoolMaxTickDelta(pool, 1000);
 
-        ( maxTickDelta,, ) = mainnetController.uniswapV3PoolParams(pool);
+        ( maxTickDelta,,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(maxTickDelta, 1000);
 
         vm.prank(admin);
@@ -306,7 +307,7 @@ contract MainnetControllerSetUniswapV3PoolMaxTickDeltaTests is MainnetController
         emit UniswapV3PoolMaxTickDeltaSet(pool, 887272); // MAX_TICK_DELTA
         mainnetController.setUniswapV3PoolMaxTickDelta(pool, 887272);
 
-        ( maxTickDelta,, ) = mainnetController.uniswapV3PoolParams(pool);
+        ( maxTickDelta,,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(maxTickDelta, 887272);
     }
 
@@ -361,7 +362,7 @@ contract MainnetControllerSetUniswapV3AddLiquidityLowerTickBoundTests is Mainnet
         vm.prank(admin);
         mainnetController.setUniswapV3AddLiquidityUpperTickBound(pool, 5000);
 
-        (, UniswapV3Lib.Tick memory tickBounds, ) = mainnetController.uniswapV3PoolParams(pool);
+        (, UniswapV3Lib.Tick memory tickBounds,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, 0);
         assertEq(tickBounds.upper, 5000);
 
@@ -370,7 +371,7 @@ contract MainnetControllerSetUniswapV3AddLiquidityLowerTickBoundTests is Mainnet
         emit UniswapV3PoolLowerTickUpdated(pool, -1000);
         mainnetController.setUniswapV3AddLiquidityLowerTickBound(pool, -1000);
 
-        (, tickBounds, ) = mainnetController.uniswapV3PoolParams(pool);
+        (, tickBounds,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, -1000);
 
         // Can set at MIN_TICK
@@ -379,7 +380,7 @@ contract MainnetControllerSetUniswapV3AddLiquidityLowerTickBoundTests is Mainnet
         emit UniswapV3PoolLowerTickUpdated(pool, -887272);
         mainnetController.setUniswapV3AddLiquidityLowerTickBound(pool, -887272);
 
-        (, tickBounds, ) = mainnetController.uniswapV3PoolParams(pool);
+        (, tickBounds,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, -887272);
     }
 
@@ -432,7 +433,7 @@ contract MainnetControllerSetUniswapV3AddLiquidityUpperTickBoundTests is Mainnet
     function test_setUniswapV3AddLiquidityUpperTickBound() public {
         address pool = makeAddr("pool");
 
-        (, UniswapV3Lib.Tick memory tickBounds, ) = mainnetController.uniswapV3PoolParams(pool);
+        (, UniswapV3Lib.Tick memory tickBounds,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, 0);
         assertEq(tickBounds.upper, 0);
 
@@ -441,7 +442,7 @@ contract MainnetControllerSetUniswapV3AddLiquidityUpperTickBoundTests is Mainnet
         emit UniswapV3PoolUpperTickUpdated(pool, 1000);
         mainnetController.setUniswapV3AddLiquidityUpperTickBound(pool, 1000);
 
-        (, tickBounds, ) = mainnetController.uniswapV3PoolParams(pool);
+        (, tickBounds,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, 0);
         assertEq(tickBounds.upper, 1000);
 
@@ -451,7 +452,7 @@ contract MainnetControllerSetUniswapV3AddLiquidityUpperTickBoundTests is Mainnet
         emit UniswapV3PoolUpperTickUpdated(pool, 887272);
         mainnetController.setUniswapV3AddLiquidityUpperTickBound(pool, 887272);
 
-        (, tickBounds, ) = mainnetController.uniswapV3PoolParams(pool);
+        (, tickBounds,, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.upper, 887272);
     }
 
@@ -491,7 +492,7 @@ contract MainnetControllerSetUniswapV3TwapSecondsAgoTests is MainnetControllerAd
     function test_setUniswapV3TwapSecondsAgo() public {
         address pool = makeAddr("pool");
 
-        (,, uint32 twapSecondsAgo ) = mainnetController.uniswapV3PoolParams(pool);
+        (,, uint32 twapSecondsAgo, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(twapSecondsAgo, 0);
 
         vm.prank(admin);
@@ -499,7 +500,7 @@ contract MainnetControllerSetUniswapV3TwapSecondsAgoTests is MainnetControllerAd
         emit UniswapV3PoolTwapSecondsAgoUpdated(pool, 300);
         mainnetController.setUniswapV3TwapSecondsAgo(pool, 300);
 
-        (,, twapSecondsAgo ) = mainnetController.uniswapV3PoolParams(pool);
+        (,, twapSecondsAgo, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(twapSecondsAgo, 300);
 
         vm.prank(admin);
@@ -507,8 +508,61 @@ contract MainnetControllerSetUniswapV3TwapSecondsAgoTests is MainnetControllerAd
         emit UniswapV3PoolTwapSecondsAgoUpdated(pool, 1800);
         mainnetController.setUniswapV3TwapSecondsAgo(pool, 1800);
 
-        (,, twapSecondsAgo ) = mainnetController.uniswapV3PoolParams(pool);
+        (,, twapSecondsAgo, ) = mainnetController.uniswapV3PoolParams(pool);
         assertEq(twapSecondsAgo, 1800);
+    }
+
+}
+
+contract MainnetControllerSetUniswapV3SwapMaxSlippageTests is MainnetControllerAdminTestBase {
+
+    function test_setUniswapV3SwapMaxSlippage_unauthorizedAccount() public {
+        vm.expectRevert(abi.encodeWithSignature(
+            "AccessControlUnauthorizedAccount(address,bytes32)",
+            address(this),
+            DEFAULT_ADMIN_ROLE
+        ));
+        mainnetController.setUniswapV3SwapMaxSlippage(makeAddr("pool"), 0.999e18);
+
+        vm.prank(freezer);
+        vm.expectRevert(abi.encodeWithSignature(
+            "AccessControlUnauthorizedAccount(address,bytes32)",
+            freezer,
+            DEFAULT_ADMIN_ROLE
+        ));
+        mainnetController.setUniswapV3SwapMaxSlippage(makeAddr("pool"), 0.999e18);
+    }
+
+    function test_setUniswapV3SwapMaxSlippage() public {
+        address pool = makeAddr("pool");
+
+        vm.startPrank(admin);
+        mainnetController.setMaxSlippage(pool, 0.98e18);
+        mainnetController.setUniswapV3PoolMaxTickDelta(pool, 200);
+        mainnetController.setUniswapV3TwapSecondsAgo(pool, 300);
+        vm.stopPrank();
+
+        (,,, uint64 swapMaxSlippage ) = mainnetController.uniswapV3PoolParams(pool);
+        assertEq(swapMaxSlippage, 0);
+
+        vm.prank(admin);
+        vm.expectEmit(address(mainnetController));
+        emit UniswapV3PoolSwapMaxSlippageSet(pool, 0.999e18);
+        mainnetController.setUniswapV3SwapMaxSlippage(pool, 0.999e18);
+
+        (,,, swapMaxSlippage ) = mainnetController.uniswapV3PoolParams(pool);
+        assertEq(swapMaxSlippage, 0.999e18);
+
+        vm.prank(admin);
+        vm.expectEmit(address(mainnetController));
+        emit UniswapV3PoolSwapMaxSlippageSet(pool, 0.995e18);
+        mainnetController.setUniswapV3SwapMaxSlippage(pool, 0.995e18);
+
+        ( uint24 maxTickDelta,, uint32 twapSecondsAgo, uint64 swapMaxSlippage_ ) = mainnetController.uniswapV3PoolParams(pool);
+        assertEq(swapMaxSlippage_,             0.995e18);
+        assertEq(maxTickDelta,                 200);
+        assertEq(twapSecondsAgo,               300);
+        assertEq(mainnetController.maxSlippages(pool), 0.98e18);
     }
 
 }
@@ -524,6 +578,7 @@ contract ForeignControllerAdminTestBase is UnitTestBase {
     event UniswapV3PoolLowerTickUpdated(address indexed pool, int24 lowerTick);
     event UniswapV3PoolUpperTickUpdated(address indexed pool, int24 upperTick);
     event UniswapV3PoolTwapSecondsAgoUpdated(address indexed pool, uint32 twapSecondsAgo);
+    event UniswapV3PoolSwapMaxSlippageSet(address indexed pool, uint64 swapMaxSlippage);
 
     ForeignController foreignController;
 
@@ -902,7 +957,7 @@ contract ForeignControllerSetUniswapV3PoolMaxTickDeltaTests is ForeignController
     function test_setUniswapV3PoolMaxTickDelta() public {
         address pool = makeAddr("pool");
 
-        ( uint24 maxTickDelta,, ) = foreignController.uniswapV3PoolParams(pool);
+        ( uint24 maxTickDelta,,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(uint256(maxTickDelta), 0);
 
         vm.prank(admin);
@@ -910,7 +965,7 @@ contract ForeignControllerSetUniswapV3PoolMaxTickDeltaTests is ForeignController
         emit UniswapV3PoolMaxTickDeltaSet(pool, 1000);
         foreignController.setUniswapV3PoolMaxTickDelta(pool, 1000);
 
-        ( maxTickDelta,, ) = foreignController.uniswapV3PoolParams(pool);
+        ( maxTickDelta,,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(uint256(maxTickDelta), 1000);
 
         vm.prank(admin);
@@ -918,7 +973,7 @@ contract ForeignControllerSetUniswapV3PoolMaxTickDeltaTests is ForeignController
         emit UniswapV3PoolMaxTickDeltaSet(pool, 887272); // MAX_TICK_DELTA
         foreignController.setUniswapV3PoolMaxTickDelta(pool, 887272);
 
-        ( maxTickDelta,, ) = foreignController.uniswapV3PoolParams(pool);
+        ( maxTickDelta,,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(uint256(maxTickDelta), 887272);
     }
 
@@ -973,7 +1028,7 @@ contract ForeignControllerSetUniswapV3AddLiquidityLowerTickBoundTests is Foreign
         vm.prank(admin);
         foreignController.setUniswapV3AddLiquidityUpperTickBound(pool, 5000);
 
-        (, UniswapV3Lib.Tick memory tickBounds, ) = foreignController.uniswapV3PoolParams(pool);
+        (, UniswapV3Lib.Tick memory tickBounds,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, 0);
         assertEq(tickBounds.upper, 5000);
 
@@ -982,7 +1037,7 @@ contract ForeignControllerSetUniswapV3AddLiquidityLowerTickBoundTests is Foreign
         emit UniswapV3PoolLowerTickUpdated(pool, -1000);
         foreignController.setUniswapV3AddLiquidityLowerTickBound(pool, -1000);
 
-        (, tickBounds, ) = foreignController.uniswapV3PoolParams(pool);
+        (, tickBounds,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, -1000);
 
         // Can set at MIN_TICK
@@ -991,7 +1046,7 @@ contract ForeignControllerSetUniswapV3AddLiquidityLowerTickBoundTests is Foreign
         emit UniswapV3PoolLowerTickUpdated(pool, -887272);
         foreignController.setUniswapV3AddLiquidityLowerTickBound(pool, -887272);
 
-        (, tickBounds, ) = foreignController.uniswapV3PoolParams(pool);
+        (, tickBounds,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, -887272);
     }
 
@@ -1044,7 +1099,7 @@ contract ForeignControllerSetUniswapV3AddLiquidityUpperTickBoundTests is Foreign
     function test_setUniswapV3AddLiquidityUpperTickBound() public {
         address pool = makeAddr("pool");
 
-        (, UniswapV3Lib.Tick memory tickBounds, ) = foreignController.uniswapV3PoolParams(pool);
+        (, UniswapV3Lib.Tick memory tickBounds,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, 0);
         assertEq(tickBounds.upper, 0);
 
@@ -1053,7 +1108,7 @@ contract ForeignControllerSetUniswapV3AddLiquidityUpperTickBoundTests is Foreign
         emit UniswapV3PoolUpperTickUpdated(pool, 1000);
         foreignController.setUniswapV3AddLiquidityUpperTickBound(pool, 1000);
 
-        (, tickBounds, ) = foreignController.uniswapV3PoolParams(pool);
+        (, tickBounds,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.lower, 0);
         assertEq(tickBounds.upper, 1000);
 
@@ -1063,7 +1118,7 @@ contract ForeignControllerSetUniswapV3AddLiquidityUpperTickBoundTests is Foreign
         emit UniswapV3PoolUpperTickUpdated(pool, 887272);
         foreignController.setUniswapV3AddLiquidityUpperTickBound(pool, 887272);
 
-        (, tickBounds, ) = foreignController.uniswapV3PoolParams(pool);
+        (, tickBounds,, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(tickBounds.upper, 887272);
     }
 
@@ -1103,7 +1158,7 @@ contract ForeignControllerSetUniswapV3TwapSecondsAgoTests is ForeignControllerAd
     function test_setUniswapV3TwapSecondsAgo() public {
         address pool = makeAddr("pool");
 
-        (,, uint32 twapSecondsAgo ) = foreignController.uniswapV3PoolParams(pool);
+        (,, uint32 twapSecondsAgo, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(twapSecondsAgo, 0);
 
         vm.prank(admin);
@@ -1111,7 +1166,7 @@ contract ForeignControllerSetUniswapV3TwapSecondsAgoTests is ForeignControllerAd
         emit UniswapV3PoolTwapSecondsAgoUpdated(pool, 300);
         foreignController.setUniswapV3TwapSecondsAgo(pool, 300);
 
-        (,, twapSecondsAgo ) = foreignController.uniswapV3PoolParams(pool);
+        (,, twapSecondsAgo, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(twapSecondsAgo, 300);
 
         vm.prank(admin);
@@ -1119,8 +1174,61 @@ contract ForeignControllerSetUniswapV3TwapSecondsAgoTests is ForeignControllerAd
         emit UniswapV3PoolTwapSecondsAgoUpdated(pool, 1800);
         foreignController.setUniswapV3TwapSecondsAgo(pool, 1800);
 
-        (,, twapSecondsAgo ) = foreignController.uniswapV3PoolParams(pool);
+        (,, twapSecondsAgo, ) = foreignController.uniswapV3PoolParams(pool);
         assertEq(twapSecondsAgo, 1800);
+    }
+
+}
+
+contract ForeignControllerSetUniswapV3SwapMaxSlippageTests is ForeignControllerAdminTestBase {
+
+    function test_setUniswapV3SwapMaxSlippage_unauthorizedAccount() public {
+        vm.expectRevert(abi.encodeWithSignature(
+            "AccessControlUnauthorizedAccount(address,bytes32)",
+            address(this),
+            DEFAULT_ADMIN_ROLE
+        ));
+        foreignController.setUniswapV3SwapMaxSlippage(makeAddr("pool"), 0.999e18);
+
+        vm.prank(freezer);
+        vm.expectRevert(abi.encodeWithSignature(
+            "AccessControlUnauthorizedAccount(address,bytes32)",
+            freezer,
+            DEFAULT_ADMIN_ROLE
+        ));
+        foreignController.setUniswapV3SwapMaxSlippage(makeAddr("pool"), 0.999e18);
+    }
+
+    function test_setUniswapV3SwapMaxSlippage() public {
+        address pool = makeAddr("pool");
+
+        vm.startPrank(admin);
+        foreignController.setMaxSlippage(pool, 0.98e18);
+        foreignController.setUniswapV3PoolMaxTickDelta(pool, 200);
+        foreignController.setUniswapV3TwapSecondsAgo(pool, 300);
+        vm.stopPrank();
+
+        (,,, uint64 swapMaxSlippage ) = foreignController.uniswapV3PoolParams(pool);
+        assertEq(swapMaxSlippage, 0);
+
+        vm.prank(admin);
+        vm.expectEmit(address(foreignController));
+        emit UniswapV3PoolSwapMaxSlippageSet(pool, 0.999e18);
+        foreignController.setUniswapV3SwapMaxSlippage(pool, 0.999e18);
+
+        (,,, swapMaxSlippage ) = foreignController.uniswapV3PoolParams(pool);
+        assertEq(swapMaxSlippage, 0.999e18);
+
+        vm.prank(admin);
+        vm.expectEmit(address(foreignController));
+        emit UniswapV3PoolSwapMaxSlippageSet(pool, 0.995e18);
+        foreignController.setUniswapV3SwapMaxSlippage(pool, 0.995e18);
+
+        ( uint24 maxTickDelta,, uint32 twapSecondsAgo, uint64 swapMaxSlippage_ ) = foreignController.uniswapV3PoolParams(pool);
+        assertEq(swapMaxSlippage_,             0.995e18);
+        assertEq(maxTickDelta,                 200);
+        assertEq(twapSecondsAgo,               300);
+        assertEq(foreignController.maxSlippages(pool), 0.98e18);
     }
 
 }

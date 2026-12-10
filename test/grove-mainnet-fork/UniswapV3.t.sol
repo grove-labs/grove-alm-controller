@@ -102,6 +102,7 @@ contract UniswapV3TestBase is ForkTestBase {
 
         // Set a higher slippage to allow for successes
         mainnetController.setMaxSlippage(_getPool(), 0.98e18);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), 0.98e18);
         // All trades must have no more than 200 ticks impact on the pool. For most stablecoin pools, a tick is 1bps
         mainnetController.setUniswapV3PoolMaxTickDelta(_getPool(), 200);
         mainnetController.setUniswapV3TwapSecondsAgo(_getPool(),   1 days);
@@ -268,7 +269,7 @@ contract MainnetControllerConfigFailureTests is UniswapV3TestBase {
 
 
     function test_setUniswapv3AddLiquidityLowerTickBound_isTooLarge() public {
-        (, UniswapV3Lib.Tick memory tickBounds, ) = mainnetController.uniswapV3PoolParams(_getPool());
+        (, UniswapV3Lib.Tick memory tickBounds,, ) = mainnetController.uniswapV3PoolParams(_getPool());
         int24 currentUpper = tickBounds.upper;
 
         vm.prank(GROVE_PROXY);
@@ -277,7 +278,7 @@ contract MainnetControllerConfigFailureTests is UniswapV3TestBase {
     }
 
     function test_setUniswapv3AddLiquidityUpperTickBound_isTooSmall() public {
-        (, UniswapV3Lib.Tick memory tickBounds, ) = mainnetController.uniswapV3PoolParams(_getPool());
+        (, UniswapV3Lib.Tick memory tickBounds,, ) = mainnetController.uniswapV3PoolParams(_getPool());
         int24 currentLower = tickBounds.lower;
 
         vm.prank(GROVE_PROXY);
@@ -506,9 +507,9 @@ contract MainnetControllerSwapUniswapV3SuccessTests is UniswapV3TestBase {
    function test_swapUniswapV3_whenNotAllTokensInAreUsed() public {
         bytes32 swapKey = _getSwapKey(address(token0));
 
-        // Set maxSlippage to near 0, and set infinite rate limit
+        // Set swapMaxSlippage to near 0, and set infinite rate limit
         vm.startPrank(GROVE_PROXY);
-        mainnetController.setMaxSlippage(_getPool(), 1);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), 1);
 
         rateLimits.setRateLimitData(
             swapKey,
@@ -688,7 +689,7 @@ abstract contract MainnetControllerE2EUniswapV3LiveMaxSlippageTest is MainnetCon
         super.setUp();
 
         vm.prank(GROVE_PROXY);
-        mainnetController.setMaxSlippage(_getPool(), 0.999e18);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), 0.999e18);
     }
 }
 
@@ -2318,7 +2319,7 @@ contract MainnetControllerSwapSandwichAttackTest is UniswapV3TestBase {
         vm.startPrank(GROVE_PROXY);
         rateLimits.setUnlimitedRateLimitData(swapKey);
         // Allow up to ~1% local slippage
-        mainnetController.setMaxSlippage(pool, 0.99e18);
+        mainnetController.setUniswapV3SwapMaxSlippage(pool, 0.99e18);
         // Allow a moderate max tick move per swap.
         mainnetController.setUniswapV3PoolMaxTickDelta(pool, 500);
         vm.stopPrank();
