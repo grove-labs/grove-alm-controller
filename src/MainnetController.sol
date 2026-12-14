@@ -65,6 +65,7 @@ contract MainnetController is AccessControl, ReentrancyGuard {
     event UniswapV3PoolLowerTickUpdated(address indexed pool, int24 lowerTick);
     event UniswapV3PoolUpperTickUpdated(address indexed pool, int24 upperTick);
     event UniswapV3PoolTwapSecondsAgoUpdated(address indexed pool, uint32 twapSecondsAgo);
+    event UniswapV3PoolSwapMaxSlippageSet(address indexed pool, uint64 swapMaxSlippage);
 
     /**********************************************************************************************/
     /*** State variables                                                                        ***/
@@ -214,6 +215,12 @@ contract MainnetController is AccessControl, ReentrancyGuard {
         require(twapSecondsAgo < uint32(type(int32).max), "MC/twap-seconds-ago-oob");
         params.twapSecondsAgo = twapSecondsAgo;
         emit UniswapV3PoolTwapSecondsAgoUpdated(pool, twapSecondsAgo);
+    }
+
+    function setUniswapV3SwapMaxSlippage(address pool, uint64 swapMaxSlippage) external onlyRole(DEFAULT_ADMIN_ROLE) {
+        require(swapMaxSlippage <= 1e18, "MC/max-slippage-oob");
+        uniswapV3PoolParams[pool].swapMaxSlippage = swapMaxSlippage;
+        emit UniswapV3PoolSwapMaxSlippageSet(pool, swapMaxSlippage);
     }
 
     function setCentrifugeRecipient(uint16 centrifugeId, bytes32 recipient) external {
@@ -553,8 +560,7 @@ contract MainnetController is AccessControl, ReentrancyGuard {
                 amountIn     : amountIn,
                 minAmountOut : minAmountOut,
                 tickDelta    : swapMaxTickDelta,
-                poolParams   : uniswapV3PoolParams[pool],
-                maxSlippage  : maxSlippages[pool]
+                poolParams   : uniswapV3PoolParams[pool]
             })
         );
     }

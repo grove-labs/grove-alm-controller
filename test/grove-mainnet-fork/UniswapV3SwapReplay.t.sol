@@ -62,20 +62,28 @@ abstract contract UniswapV3SwapReplayTestBase is Test {
         controller.grantRole(controller.RELAYER(), Ethereum.GROVE_SECONDARY_RELAYER_OPERATOR);
 
         controller.setMaxSlippage(Ethereum.UNISWAP_V3_AUSD_USDC, legacy.maxSlippages(Ethereum.UNISWAP_V3_AUSD_USDC));
+        controller.setUniswapV3SwapMaxSlippage(
+            Ethereum.UNISWAP_V3_AUSD_USDC,
+            uint64(legacy.maxSlippages(Ethereum.UNISWAP_V3_AUSD_USDC))
+        );
         controller.setUniswapV3PoolMaxTickDelta(Ethereum.UNISWAP_V3_AUSD_USDC, maxTickDelta);
         controller.setUniswapV3AddLiquidityLowerTickBound(Ethereum.UNISWAP_V3_AUSD_USDC, lowerTickBound);
         controller.setUniswapV3AddLiquidityUpperTickBound(Ethereum.UNISWAP_V3_AUSD_USDC, upperTickBound);
         controller.setUniswapV3TwapSecondsAgo(Ethereum.UNISWAP_V3_AUSD_USDC, twapSecondsAgo);
         vm.stopPrank();
 
+        (,,, uint64 swapMaxSlippage) = controller.uniswapV3PoolParams(Ethereum.UNISWAP_V3_AUSD_USDC);
+
         assertEq(controller.maxSlippages(Ethereum.UNISWAP_V3_AUSD_USDC), 0.999e18);
+        assertEq(swapMaxSlippage,                                         0.999e18);
     }
 
     function _threshold(address tokenIn, uint256 amountSpent) internal view returns (uint256) {
         address tokenOut = tokenIn == Ethereum.AUSD ? Ethereum.USDC : Ethereum.AUSD;
+        (,,, uint64 swapMaxSlippage) = controller.uniswapV3PoolParams(Ethereum.UNISWAP_V3_AUSD_USDC);
         return FullMath.mulDiv(
             amountSpent * 10 ** IERC20(tokenOut).decimals(),
-            controller.maxSlippages(Ethereum.UNISWAP_V3_AUSD_USDC),
+            swapMaxSlippage,
             10 ** IERC20(tokenIn).decimals() * 1e18
         );
     }

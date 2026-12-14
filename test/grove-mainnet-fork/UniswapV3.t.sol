@@ -102,6 +102,7 @@ contract UniswapV3TestBase is ForkTestBase {
 
         // Set a higher slippage to allow for successes
         mainnetController.setMaxSlippage(_getPool(), 0.98e18);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), 0.98e18);
         // All trades must have no more than 200 ticks impact on the pool. For most stablecoin pools, a tick is 1bps
         mainnetController.setUniswapV3PoolMaxTickDelta(_getPool(), 200);
         mainnetController.setUniswapV3TwapSecondsAgo(_getPool(),   1 days);
@@ -268,7 +269,7 @@ contract MainnetControllerConfigFailureTests is UniswapV3TestBase {
 
 
     function test_setUniswapv3AddLiquidityLowerTickBound_isTooLarge() public {
-        (, UniswapV3Lib.Tick memory tickBounds, ) = mainnetController.uniswapV3PoolParams(_getPool());
+        (, UniswapV3Lib.Tick memory tickBounds,, ) = mainnetController.uniswapV3PoolParams(_getPool());
         int24 currentUpper = tickBounds.upper;
 
         vm.prank(GROVE_PROXY);
@@ -277,7 +278,7 @@ contract MainnetControllerConfigFailureTests is UniswapV3TestBase {
     }
 
     function test_setUniswapv3AddLiquidityUpperTickBound_isTooSmall() public {
-        (, UniswapV3Lib.Tick memory tickBounds, ) = mainnetController.uniswapV3PoolParams(_getPool());
+        (, UniswapV3Lib.Tick memory tickBounds,, ) = mainnetController.uniswapV3PoolParams(_getPool());
         int24 currentLower = tickBounds.lower;
 
         vm.prank(GROVE_PROXY);
@@ -506,9 +507,9 @@ contract MainnetControllerSwapUniswapV3SuccessTests is UniswapV3TestBase {
    function test_swapUniswapV3_whenNotAllTokensInAreUsed() public {
         bytes32 swapKey = _getSwapKey(address(token0));
 
-        // Set maxSlippage to near 0, and set infinite rate limit
+        // Set swapMaxSlippage to near 0, and set infinite rate limit
         vm.startPrank(GROVE_PROXY);
-        mainnetController.setMaxSlippage(_getPool(), 1);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), 1);
 
         rateLimits.setRateLimitData(
             swapKey,
@@ -688,7 +689,7 @@ abstract contract MainnetControllerE2EUniswapV3LiveMaxSlippageTest is MainnetCon
         super.setUp();
 
         vm.prank(GROVE_PROXY);
-        mainnetController.setMaxSlippage(_getPool(), 0.999e18);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), 0.999e18);
     }
 }
 
@@ -895,6 +896,80 @@ contract MainnetControllerAddLiquidityFailureTests is UniswapV3TestBase {
 
         vm.prank(GROVE_PROXY);
         mainnetController.setMaxSlippage(_getPool(), 0);
+
+        vm.startPrank(relayer);
+        vm.expectRevert("UniswapV3Lib/max-slippage-not-set");
+        mainnetController.addLiquidityUniswapV3(
+            _getPool(),
+            0,
+            tick,
+            desired,
+            min,
+            block.timestamp + 1 hours
+        );
+        vm.stopPrank();
+    }
+
+    function _addLiquidityOutcome(UniswapV3Lib.TokenAmounts memory min, uint64 swapMaxSlippage)
+        internal
+        returns (bool success, bytes memory result)
+    {
+        UniswapV3Lib.Tick         memory tick    = _defaultTickRange();
+        UniswapV3Lib.TokenAmounts memory desired = _defaultDesiredPosition();
+
+        uint256 snapshot = vm.snapshotState();
+
+        _fundProxy(desired.amount0, desired.amount1);
+
+        vm.prank(GROVE_PROXY);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), swapMaxSlippage);
+
+        vm.prank(relayer);
+        (success, result) = address(mainnetController).call(abi.encodeWithSelector(
+            mainnetController.addLiquidityUniswapV3.selector,
+            _getPool(),
+            0,
+            tick,
+            desired,
+            min,
+            block.timestamp + 1 hours
+        ));
+
+        vm.revertToState(snapshot);
+    }
+
+    function test_addLiquidityUniswapV3_unaffectedBySwapMaxSlippage() public {
+        UniswapV3Lib.TokenAmounts memory min     = _defaultMinPosition(_defaultDesiredPosition());
+        UniswapV3Lib.TokenAmounts memory zeroMin = UniswapV3Lib.TokenAmounts({ amount0: 0, amount1: min.amount1 });
+
+        ( bool success, bytes memory result ) = _addLiquidityOutcome(min, 0.98e18);
+        assertTrue(success);
+
+        ( bool failSuccess, bytes memory failResult ) = _addLiquidityOutcome(zeroMin, 0.98e18);
+        assertFalse(failSuccess);
+        assertEq(failResult, abi.encodeWithSignature("Error(string)", "UniswapV3Lib/min-amount-below-bound"));
+
+        uint64[3] memory swapMaxSlippages = [uint64(0), uint64(1), uint64(1e18)];
+
+        for (uint256 i; i < swapMaxSlippages.length; ++i) {
+            ( bool success_, bytes memory result_ ) = _addLiquidityOutcome(min, swapMaxSlippages[i]);
+            assertEq(success_, success);
+            assertEq(result_,  result);
+
+            ( success_, result_ ) = _addLiquidityOutcome(zeroMin, swapMaxSlippages[i]);
+            assertEq(success_, failSuccess);
+            assertEq(result_,  failResult);
+        }
+    }
+
+    function test_addLiquidityUniswapV3_maxSlippageNotSet_swapMaxSlippageSet() public {
+        (UniswapV3Lib.Tick memory tick, UniswapV3Lib.TokenAmounts memory desired, UniswapV3Lib.TokenAmounts memory min)
+            = _prepareDefaultAddLiquidity();
+
+        vm.startPrank(GROVE_PROXY);
+        mainnetController.setMaxSlippage(_getPool(), 0);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), 1e18);
+        vm.stopPrank();
 
         vm.startPrank(relayer);
         vm.expectRevert("UniswapV3Lib/max-slippage-not-set");
@@ -2066,6 +2141,70 @@ contract MainnetControllerRemoveLiquidityFailureTests is UniswapV3TestBase {
         vm.stopPrank();
     }
 
+    function _removeLiquidityOutcome(UniswapV3Lib.TokenAmounts memory min, uint64 swapMaxSlippage)
+        internal
+        returns (bool success, bytes memory result)
+    {
+        uint256 snapshot = vm.snapshotState();
+
+        vm.prank(GROVE_PROXY);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), swapMaxSlippage);
+
+        vm.prank(relayer);
+        (success, result) = address(mainnetController).call(abi.encodeWithSelector(
+            mainnetController.removeLiquidityUniswapV3.selector,
+            _getPool(),
+            tokenId,
+            liquidity,
+            min,
+            block.timestamp + 1 hours
+        ));
+
+        vm.revertToState(snapshot);
+    }
+
+    function test_removeLiquidityUniswapV3_unaffectedBySwapMaxSlippage() public {
+        UniswapV3Lib.TokenAmounts memory min     = UniswapV3Lib.TokenAmounts({ amount0: defaultMinAmount0, amount1: defaultMinAmount1 });
+        UniswapV3Lib.TokenAmounts memory zeroMin = UniswapV3Lib.TokenAmounts({ amount0: 0, amount1: defaultMinAmount1 });
+
+        ( bool success, bytes memory result ) = _removeLiquidityOutcome(min, 0.98e18);
+        assertTrue(success);
+
+        ( bool failSuccess, bytes memory failResult ) = _removeLiquidityOutcome(zeroMin, 0.98e18);
+        assertFalse(failSuccess);
+        assertEq(failResult, abi.encodeWithSignature("Error(string)", "UniswapV3Lib/min-amount-below-bound"));
+
+        uint64[3] memory swapMaxSlippages = [uint64(0), uint64(1), uint64(1e18)];
+
+        for (uint256 i; i < swapMaxSlippages.length; ++i) {
+            ( bool success_, bytes memory result_ ) = _removeLiquidityOutcome(min, swapMaxSlippages[i]);
+            assertEq(success_, success);
+            assertEq(result_,  result);
+
+            ( success_, result_ ) = _removeLiquidityOutcome(zeroMin, swapMaxSlippages[i]);
+            assertEq(success_, failSuccess);
+            assertEq(result_,  failResult);
+        }
+    }
+
+    function test_removeLiquidityUniswapV3_maxSlippageNotSet_swapMaxSlippageSet() public {
+        vm.startPrank(GROVE_PROXY);
+        mainnetController.setMaxSlippage(_getPool(), 0);
+        mainnetController.setUniswapV3SwapMaxSlippage(_getPool(), 1e18);
+        vm.stopPrank();
+
+        vm.startPrank(relayer);
+        vm.expectRevert("UniswapV3Lib/max-slippage-not-set");
+        mainnetController.removeLiquidityUniswapV3(
+            _getPool(),
+            tokenId,
+            liquidity,
+            UniswapV3Lib.TokenAmounts({ amount0: defaultMinAmount0, amount1: defaultMinAmount1 }),
+            block.timestamp + 1 hours
+        );
+        vm.stopPrank();
+    }
+
     function test_removeLiquidityUniswapV3_minAmount0BelowBound() public {
         vm.startPrank(relayer);
         vm.expectRevert("UniswapV3Lib/min-amount-below-bound");
@@ -2318,7 +2457,7 @@ contract MainnetControllerSwapSandwichAttackTest is UniswapV3TestBase {
         vm.startPrank(GROVE_PROXY);
         rateLimits.setUnlimitedRateLimitData(swapKey);
         // Allow up to ~1% local slippage
-        mainnetController.setMaxSlippage(pool, 0.99e18);
+        mainnetController.setUniswapV3SwapMaxSlippage(pool, 0.99e18);
         // Allow a moderate max tick move per swap.
         mainnetController.setUniswapV3PoolMaxTickDelta(pool, 500);
         vm.stopPrank();
