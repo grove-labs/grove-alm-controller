@@ -40,6 +40,7 @@ library UniswapV3Lib {
         uint24 swapMaxTickDelta;
         Tick   addLiquidityTickBounds;
         uint32 twapSecondsAgo;
+        uint64 swapMaxSlippage; // 1e18 precision
     }
 
     struct UniV3Context {
@@ -93,6 +94,7 @@ library UniswapV3Lib {
         require(params.tickDelta <= params.poolParams.swapMaxTickDelta, "UniswapV3Lib/invalid-max-tick-delta");
         require(params.poolParams.twapSecondsAgo != 0,                  "UniswapV3Lib/zero-twap-seconds");
         require(params.minAmountOut > 0,                                "UniswapV3Lib/min-amount-not-set");
+        require(params.poolParams.swapMaxSlippage != 0,                 "UniswapV3Lib/swap-max-slippage-not-set");
 
         SwapCache memory cache = _populateSwapCache(context, params);
         ERC20Lib.approve(context.proxy, params.tokenIn, address(params.router), params.amountIn);
@@ -102,16 +104,25 @@ library UniswapV3Lib {
 
         _callSwap(context, params, cache);
 
-        amountOut = IERC20(cache.tokenOut).balanceOf(address(context.proxy)) - startingBalanceOut;
+        amountOut           = IERC20(cache.tokenOut).balanceOf(address(context.proxy)) - startingBalanceOut;
+        uint256 amountSpent = startingBalanceIn - IERC20(params.tokenIn).balanceOf(address(context.proxy));
 
         require(amountOut >= params.minAmountOut, "UniswapV3Lib/min-amount-out-not-met");
+
+        // Anchors the realized rate to 1:1, so the pool must be a pegged pair.
+        uint256 threshold = FullMath.mulDiv(
+            amountSpent * 10 ** IERC20Metadata(cache.tokenOut).decimals(),
+            params.poolParams.swapMaxSlippage,
+            10 ** IERC20Metadata(params.tokenIn).decimals() * 1e18
+        );
+        require(amountOut >= threshold, "UniswapV3Lib/min-amount-out-too-low");
 
         // Clear approvals of dust
         ERC20Lib.approve(context.proxy, params.tokenIn, address(params.router), 0);
 
         context.rateLimits.triggerRateLimitDecrease(
             RateLimitHelpers.makeAssetDestinationKey(LIMIT_UNISWAP_V3_SWAP, params.tokenIn, context.pool),
-            startingBalanceIn - IERC20(params.tokenIn).balanceOf(address(context.proxy))
+            amountSpent
         );
     }
 
