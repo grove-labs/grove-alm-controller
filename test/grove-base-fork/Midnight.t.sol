@@ -1701,8 +1701,9 @@ contract ForeignControllerMidnightMaturityTests is MidnightTestBase {
         assertEq(_credit(), 0);
     }
 
-    // The floor is par after maturity, so a live zero day fee puts even a par offer out of reach
-    // and redemption is the only exit left.
+    // The floor is par after maturity, so a live zero day fee puts even a par offer out of reach of a
+    // taker sell, and redemption is the only taker exit left. A maker sell at par still fills, because
+    // the taker pays the fee.
     function test_sellMidnight_postMaturityPricesAtTheFloorFee() public {
         _setFees(0, 0.000014e18, 0);  // the protocol's own cap for the zero day slot
         _setFees(5, 0.0025e18,   0);
