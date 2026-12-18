@@ -246,17 +246,7 @@ contract ForeignController is AccessControl, ReentrancyGuard {
     function setMidnightTakeBuffer(address buffer) external {
         _checkRole(DEFAULT_ADMIN_ROLE);
 
-        require(buffer != address(0), "FC/midnight-take-buffer-zero-address");
-
-        require(
-            IMidnightTakeBufferLike(buffer).proxy() == address(proxy),
-            "FC/midnight-take-buffer-invalid-proxy"
-        );
-
-        require(
-            IMidnightTakeBufferLike(buffer).midnight() == midnight,
-            "FC/midnight-take-buffer-invalid-midnight"
-        );
+        MidnightLib.validatePeriphery(buffer, address(proxy), midnight, false);
 
         midnightTakeBuffer = buffer;
         emit MidnightTakeBufferSet(buffer);
@@ -307,6 +297,8 @@ contract ForeignController is AccessControl, ReentrancyGuard {
 
     function setMidnightStrategy(address strategy, bool enabled) external {
         _checkRole(DEFAULT_ADMIN_ROLE);
+
+        if (enabled) MidnightLib.validatePeriphery(strategy, address(proxy), midnight, true);
 
         isMidnightStrategyEnabled[strategy] = enabled;
 

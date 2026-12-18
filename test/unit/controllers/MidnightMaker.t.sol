@@ -161,6 +161,8 @@ contract MidnightMakerTestBase is UnitTestBase {
 
         venue.setMarket(marketId, _market());
 
+        _mockStrategyBindings(strategy);
+
         vm.startPrank(admin);
         proxy.grantRole(proxy.CONTROLLER(), address(controller));
         rateLimits.grantRole(rateLimits.CONTROLLER(), address(controller));
@@ -301,6 +303,15 @@ contract MidnightMakerTestBase is UnitTestBase {
 
     function _stockStrategy(uint256 amount) internal {
         _stockStrategy(strategy, amount);
+    }
+
+    function _mockStrategyBindings(address strategy_, address proxy_, address midnight_) internal {
+        vm.mockCall(strategy_, abi.encodeWithSignature("proxy()"),    abi.encode(proxy_));
+        vm.mockCall(strategy_, abi.encodeWithSignature("midnight()"), abi.encode(midnight_));
+    }
+
+    function _mockStrategyBindings(address strategy_) internal {
+        _mockStrategyBindings(strategy_, address(proxy), address(venue));
     }
 
     // Exactly what Midnight pays on a maker buy: floor(units * tickToPrice(tick) / WAD).
@@ -1024,6 +1035,8 @@ contract ForeignControllerMidnightStrategyTests is MidnightMakerTestBase {
         venue.setPosition(marketId, address(proxy), uint128(1_000_000e18), 0);
 
         loanToken.mint(address(proxy), 10_000_000e18);
+
+        _mockStrategyBindings(other);
     }
 
     function _unauthorized(address account, bytes32 role) internal pure returns (bytes memory) {
@@ -1086,6 +1099,58 @@ contract ForeignControllerMidnightStrategyTests is MidnightMakerTestBase {
 
         assertFalse(controller.isMidnightStrategyEnabled(other));
         assertTrue(controller.isMidnightStrategyEnabled(strategy));
+    }
+
+    function test_setMidnightStrategy_zeroAddress() public {
+        vm.prank(admin);
+        vm.expectRevert("FC/midnight-strategy-zero-address");
+        controller.setMidnightStrategy(address(0), true);
+    }
+
+    function test_setMidnightStrategy_invalidProxy() public {
+        address invalid = makeAddr("invalidStrategy");
+
+        _mockStrategyBindings(invalid, makeAddr("otherProxy"), address(venue));
+
+        vm.prank(admin);
+        vm.expectRevert("FC/midnight-strategy-invalid-proxy");
+        controller.setMidnightStrategy(invalid, true);
+
+        assertFalse(controller.isMidnightStrategyEnabled(invalid));
+    }
+
+    function test_setMidnightStrategy_invalidMidnight() public {
+        address invalid = makeAddr("invalidStrategy");
+
+        _mockStrategyBindings(invalid, address(proxy), makeAddr("otherMidnight"));
+
+        vm.prank(admin);
+        vm.expectRevert("FC/midnight-strategy-invalid-midnight");
+        controller.setMidnightStrategy(invalid, true);
+
+        assertFalse(controller.isMidnightStrategyEnabled(invalid));
+    }
+
+    function test_setMidnightStrategy_disablingSkipsTheBindingChecks() public {
+        vm.prank(admin);
+        controller.setMidnightStrategy(other, true);
+
+        _mockStrategyBindings(other, makeAddr("otherProxy"), makeAddr("otherMidnight"));
+
+        vm.prank(admin);
+        vm.expectEmit(address(controller));
+        emit MidnightStrategySet(other, false);
+        controller.setMidnightStrategy(other, false);
+
+        assertFalse(controller.isMidnightStrategyEnabled(other));
+
+        vm.startPrank(admin);
+        controller.setMidnightStrategy(address(0), false);
+        controller.setMidnightStrategy(makeAddr("noCode"), false);
+        vm.stopPrank();
+
+        assertFalse(controller.isMidnightStrategyEnabled(address(0)));
+        assertFalse(controller.isMidnightStrategyEnabled(makeAddr("noCode")));
     }
 
     function test_disableMidnightStrategy_unauthorizedAccount() public {
@@ -1384,6 +1449,8 @@ contract ForeignControllerMidnightPeripheryViewTests is MidnightMakerTestBase {
 
         assertTrue(controller.midnight_isCallbackAllowed(marketId, strategy, true));
 
+        _mockStrategyBindings(makeAddr("other"));
+
         vm.prank(admin);
         controller.setMidnightStrategy(makeAddr("other"), true);
 
@@ -1558,6 +1625,42 @@ contract ForeignControllerMidnightFundFillTests is MidnightMakerTestBase {
         _stockStrategy(withFee);
 
         // The position carries no fee yet, so the reported fee alone cannot lower the floor.
+        vm.prank(strategy);
+        vm.expectRevert("MidnightLib/fill-yield-too-high");
+        controller.midnight_fundFill(marketId, false, withFee, UNITS, reportedFee);
+
+        venue.setPosition(marketId, address(proxy), uint128(POSITION_CREDIT), uint128(carriedFee));
+
+        vm.prank(strategy);
+        controller.midnight_fundFill(marketId, false, withFee, UNITS, reportedFee);
+    }
+
+    function test_midnight_fundFill_sellReadsThePositionFromTheConfiguredMidnight() public {
+        _setLimits(MAX_OFFER_SIZE);
+
+        uint256 carriedFee  = POSITION_CREDIT / 100;
+        uint256 reportedFee = UNITS / 100;
+
+        MockMidnightVenue decoy = new MockMidnightVenue();
+
+        decoy.setPosition(marketId, address(proxy), uint128(POSITION_CREDIT), uint128(carriedFee));
+
+        Market memory decoyMarket = _market();
+        decoyMarket.midnight = address(decoy);
+
+        venue.setMarket(marketId, decoyMarket);
+
+        uint256 withFee = _minSellAssets(UNITS, POSITION_CREDIT, carriedFee);
+
+        assertLt(withFee, _minSellAssets(UNITS, POSITION_CREDIT, 0));
+
+        _stockStrategy(withFee);
+
+        vm.expectCall(address(decoy), abi.encodeWithSelector(MockMidnightVenue.updatePositionView.selector), 0);
+        vm.expectCall(
+            address(venue),
+            abi.encodeCall(MockMidnightVenue.updatePositionView, (_market(), marketId, address(proxy)))
+        );
         vm.prank(strategy);
         vm.expectRevert("MidnightLib/fill-yield-too-high");
         controller.midnight_fundFill(marketId, false, withFee, UNITS, reportedFee);
@@ -1979,6 +2082,8 @@ contract ForeignControllerMidnightFundFillTests is MidnightMakerTestBase {
 
         _setLimits(MAX_OFFER_SIZE);
 
+        _mockStrategyBindings(allowed);
+
         vm.startPrank(admin);
         controller.setMidnightStrategy(allowed, true);
         rateLimits.setRateLimitData(_strategyBuyKey(allowed),  MAX_OFFER_SIZE, 0);
@@ -2339,6 +2444,7 @@ contract ForeignControllerMidnightCallbackAllowedEquivalenceTests is MidnightMak
     {
         vm.assume(callback != address(0));
         assumeNotForgeAddress(callback);
+        assumeNotPrecompile(callback);
 
         maxMakeOfferSize = zeroMask & 1 == 0 ? bound(maxMakeOfferSize, 1, type(uint128).max) : 0;
 
@@ -2348,6 +2454,8 @@ contract ForeignControllerMidnightCallbackAllowedEquivalenceTests is MidnightMak
         for (uint256 i; i < 4; ++i) {
             keyAmounts[i] = zeroMask & (2 << i) == 0 ? bound(keyAmounts[i], 1, type(uint256).max) : 0;
         }
+
+        _mockStrategyBindings(callback);
 
         vm.startPrank(admin);
         controller.setMidnightStrategy(callback, enabled);
