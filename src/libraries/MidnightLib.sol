@@ -435,9 +435,12 @@ library MidnightLib {
 
         require(measured >= params.assets, "MidnightLib/proceeds-below-reported");
 
-        ( uint256 creditPost, uint256 carriedFee ) = _position(
-            IMidnight(params.midnight).toMarket(marketId), marketId, address(params.proxy)
-        );
+        Market memory market = IMidnight(params.midnight).toMarket(marketId);
+
+        market.midnight = params.midnight;
+
+        ( uint256 creditPost, uint256 carriedFee ) =
+            _position(market, marketId, address(params.proxy));
 
         uint256 feePerUnit =
             _sellFeePerUnit(creditPost, carriedFee, params.units, params.pendingFee);

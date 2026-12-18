@@ -1568,6 +1568,42 @@ contract ForeignControllerMidnightFundFillTests is MidnightMakerTestBase {
         controller.midnight_fundFill(marketId, false, withFee, UNITS, reportedFee);
     }
 
+    function test_midnight_fundFill_sellReadsThePositionFromTheConfiguredMidnight() public {
+        _setLimits(MAX_OFFER_SIZE);
+
+        uint256 carriedFee  = POSITION_CREDIT / 100;
+        uint256 reportedFee = UNITS / 100;
+
+        MockMidnightVenue decoy = new MockMidnightVenue();
+
+        decoy.setPosition(marketId, address(proxy), uint128(POSITION_CREDIT), uint128(carriedFee));
+
+        Market memory decoyMarket = _market();
+        decoyMarket.midnight = address(decoy);
+
+        venue.setMarket(marketId, decoyMarket);
+
+        uint256 withFee = _minSellAssets(UNITS, POSITION_CREDIT, carriedFee);
+
+        assertLt(withFee, _minSellAssets(UNITS, POSITION_CREDIT, 0));
+
+        _stockStrategy(withFee);
+
+        vm.expectCall(address(decoy), abi.encodeWithSelector(MockMidnightVenue.updatePositionView.selector), 0);
+        vm.expectCall(
+            address(venue),
+            abi.encodeCall(MockMidnightVenue.updatePositionView, (_market(), marketId, address(proxy)))
+        );
+        vm.prank(strategy);
+        vm.expectRevert("MidnightLib/fill-yield-too-high");
+        controller.midnight_fundFill(marketId, false, withFee, UNITS, reportedFee);
+
+        venue.setPosition(marketId, address(proxy), uint128(POSITION_CREDIT), uint128(carriedFee));
+
+        vm.prank(strategy);
+        controller.midnight_fundFill(marketId, false, withFee, UNITS, reportedFee);
+    }
+
     function test_midnight_fundFill_sellFloorIgnoresAnInflatedReportedFee() public {
         _setLimits(MAX_OFFER_SIZE);
 
