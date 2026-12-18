@@ -199,6 +199,36 @@ library MidnightLib {
         );
     }
 
+    function validatePeriphery(address target, address proxy, address midnight, bool strategy)
+        external view
+    {
+        if (strategy) {
+            require(target != address(0), "FC/midnight-strategy-zero-address");
+
+            require(
+                IMidnightTakeBufferLike(target).proxy() == proxy,
+                "FC/midnight-strategy-invalid-proxy"
+            );
+
+            require(
+                IMidnightTakeBufferLike(target).midnight() == midnight,
+                "FC/midnight-strategy-invalid-midnight"
+            );
+        } else {
+            require(target != address(0), "FC/midnight-take-buffer-zero-address");
+
+            require(
+                IMidnightTakeBufferLike(target).proxy() == proxy,
+                "FC/midnight-take-buffer-invalid-proxy"
+            );
+
+            require(
+                IMidnightTakeBufferLike(target).midnight() == midnight,
+                "FC/midnight-take-buffer-invalid-midnight"
+            );
+        }
+    }
+
     /**********************************************************************************************/
     /*** Taker functions                                                                        ***/
     /**********************************************************************************************/

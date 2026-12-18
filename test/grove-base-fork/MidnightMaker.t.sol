@@ -154,10 +154,12 @@ contract OverReportingStrategy {
 
     address public immutable controller;
     address public immutable proxy;
+    address public immutable midnight;
 
-    constructor(address controller_, address proxy_) {
+    constructor(address controller_, address proxy_, address midnight_) {
         controller = controller_;
         proxy      = proxy_;
+        midnight   = midnight_;
     }
 
     function onSell(
@@ -355,6 +357,11 @@ contract MidnightMakerTestBase is MidnightTestBase {
         return RateLimitHelpers.makeAddressBytes32Key(
             MidnightLib.LIMIT_MIDNIGHT_STRATEGY_SELL, strategy_, marketId
         );
+    }
+
+    function _mockStrategyBindings(address strategy_) internal {
+        vm.mockCall(strategy_, abi.encodeWithSignature("proxy()"),    abi.encode(address(almProxy)));
+        vm.mockCall(strategy_, abi.encodeWithSignature("midnight()"), abi.encode(MIDNIGHT));
     }
 
     function _onboardStrategy(address strategy_, uint256 maxAmount) internal {
@@ -672,7 +679,7 @@ contract ForeignControllerMidnightMakerSellLifecycleTests is MidnightMakerTestBa
     }
 
     function test_makerSell_overReportedProceedsRevert() public {
-        OverReportingStrategy liar = new OverReportingStrategy(address(foreignController), address(almProxy));
+        OverReportingStrategy liar = new OverReportingStrategy(address(foreignController), address(almProxy), MIDNIGHT);
 
         _onboardStrategy(address(liar), 5_000_000e18);
 
@@ -973,6 +980,8 @@ contract ForeignControllerMidnightMakerAttackTests is MidnightMakerTestBase {
         vm.expectRevert("FC/strategy-not-enabled");
         foreignController.midnight_fundFill(marketId, true, 1, 1_000e18, 0);
 
+        _mockStrategyBindings(attacker);
+
         vm.prank(GROVE_EXECUTOR);
         foreignController.setMidnightStrategy(attacker, true);
 
@@ -1131,6 +1140,7 @@ contract FundFillReenterer {
     bytes32 constant CALLBACK_SUCCESS = keccak256("morpho.midnight.callbackSuccess");
 
     address public immutable midnight;
+    address public immutable proxy;
 
     address public controller;
     bytes32 public marketId;
@@ -1138,8 +1148,9 @@ contract FundFillReenterer {
     bool  public reentered;
     bytes public revertData;
 
-    constructor(address midnight_) {
+    constructor(address midnight_, address proxy_) {
         midnight = midnight_;
+        proxy    = proxy_;
     }
 
     function approveMidnight(address token) external {
@@ -1191,7 +1202,7 @@ contract ForeignControllerMidnightMakerReentrancyTests is MidnightMakerTestBase 
     function setUp() public override {
         super.setUp();
 
-        reenterer = new FundFillReenterer(MIDNIGHT);
+        reenterer = new FundFillReenterer(MIDNIGHT, address(almProxy));
 
         reenterer.arm(address(foreignController), marketId);
 
@@ -1264,6 +1275,8 @@ contract ForeignControllerMidnightMakerReentrancyTests is MidnightMakerTestBase 
         vm.expectRevert("FC/strategy-not-enabled");
         foreignController.midnight_fundFill(marketId, true, 1, 1_000e18, 0);
 
+        _mockStrategyBindings(stranger);
+
         vm.prank(GROVE_EXECUTOR);
         foreignController.setMidnightStrategy(stranger, true);
 
@@ -1281,10 +1294,12 @@ contract FeeInflatingStrategy {
 
     address public immutable controller;
     address public immutable proxy;
+    address public immutable midnight;
 
-    constructor(address controller_, address proxy_) {
+    constructor(address controller_, address proxy_, address midnight_) {
         controller = controller_;
         proxy      = proxy_;
+        midnight   = midnight_;
     }
 
     function onSell(
@@ -1393,7 +1408,7 @@ contract ForeignControllerMidnightMakerSellPendingFeeTests is MidnightMakerSellF
         _setFees(0, 0, MidnightLib.MAX_CONTINUOUS_FEE);
         _seedCredit(SEEDED_UNITS);
 
-        inflatingStrategy = new FeeInflatingStrategy(address(foreignController), address(almProxy));
+        inflatingStrategy = new FeeInflatingStrategy(address(foreignController), address(almProxy), MIDNIGHT);
 
         _onboardStrategy(address(inflatingStrategy), 5_000_000e18);
     }
